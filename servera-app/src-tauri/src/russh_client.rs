@@ -2,10 +2,11 @@
 //!
 //! See docs/superpowers/plans/2026-09-26-russh-migration.md for the full
 //! rationale. Short version: `exec_ssh_command`/`exec_ssh_command_sudo`/
-//! `get_connection_latency` are the only things that move here. SFTP, the
-//! PTY, tunnels and ProxyJump all stay on the existing ssh2 `SshExecConn` —
-//! it shares one `ssh2::Session` across exec *and* SFTP, so swapping only the
-//! exec half out from under it would take SFTP down too. A `RusshExecConn`
+//! `get_connection_latency` move here, as do -L/-D/-R tunnels opened for the
+//! host this connection is already dialed to (channels on this connection,
+//! see russh_tunnel.rs). SFTP and ProxyJump stay on the existing ssh2
+//! `SshExecConn` — it shares one `ssh2::Session` across exec *and* SFTP, so
+//! swapping only the exec half out from under it would take SFTP down too. A `RusshExecConn`
 //! is a second, independent connection dialed alongside the ssh2 one; if it
 //! fails to connect for any reason, the caller falls back to the ssh2 exec
 //! path exactly as before — this module is never the only way to run a
@@ -17,6 +18,7 @@
 //! this module has no agent client yet).
 
 use crate::known_hosts;
+use crate::russh_tunnel::RemoteForwards;
 use crate::ssh_client::{
     classify_is_root, classify_os_from_uname, classify_os_from_ver, shell_escape, CmdOutput,
     RemoteOs, SshExecConn,
@@ -50,7 +52,7 @@ impl From<russh::Error> for HandlerError {
     }
 }
 
-struct ClientHandler {
+pub(crate) struct ClientHandler {
     app: AppHandle,
     session_id: String,
     /// The dialed host/port — already resolved through WireGuard's
@@ -65,6 +67,12 @@ struct ClientHandler {
     /// presented key's fingerprint even when (as for a WireGuard loopback
     /// hop) it was never checked against the known_hosts store.
     fingerprint_out: Arc<std::sync::Mutex<Option<String>>>,
+    /// Where the server's forwarded-tcpip channel opens (one per connection
+    /// arriving on a -R listener) are routed. Shared with the owning
+    /// `RusshExecConn`, which registers each -R tunnel in it — this handler
+    /// was moved into `client::connect` at dial time, so a table both sides
+    /// hold is the only way a later tunnel can reach it.
+    remote_forwards: RemoteForwards,
 }
 
 impl client::Handler for ClientHandler {
@@ -113,6 +121,25 @@ impl client::Handler for ClientHandler {
         .map_err(HandlerError)?;
         Ok(true)
     }
+
+    /// A connection arrived on one of this connection's -R listeners. Must
+    /// return promptly — russh awaits this inside its session loop — so
+    /// `dispatch` only looks the port up and hands the local connect to a
+    /// task of its own. Overridden because the default accepts the channel
+    /// and then drops it.
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        _connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        self.remote_forwards.dispatch(channel, connected_port, reply).await;
+        Ok(())
+    }
 }
 
 /// The persistent probe channel `latency()` pings. Kept open for the life of
@@ -140,6 +167,13 @@ pub struct RusshExecConn {
     pub sudo_password: Option<String>,
     pub host_key_fingerprint: Option<String>,
     ping: Arc<tokio::sync::Mutex<PingChannel>>,
+    /// Shared with this connection's `ClientHandler` — see its field doc.
+    remote_forwards: RemoteForwards,
+    /// The dial target and login this connection was opened with, so a
+    /// tunnel request can be checked against it before riding on it.
+    dial_host: String,
+    dial_port: u16,
+    user: String,
 }
 
 /// One message the PTY reader/writer task accepts over its mpsc channel.
@@ -277,12 +311,14 @@ impl RusshExecConn {
             ..Default::default()
         });
         let fingerprint_out = Arc::new(std::sync::Mutex::new(None));
+        let remote_forwards = RemoteForwards::default();
         let handler = ClientHandler {
             app: app.clone(),
             session_id: session_id.to_string(),
             host: ip.to_string(),
             port,
             fingerprint_out: fingerprint_out.clone(),
+            remote_forwards: remote_forwards.clone(),
         };
 
         let mut handle = client::connect(config, (ip, port), handler)
@@ -343,6 +379,10 @@ impl RusshExecConn {
                 channel: ping_channel,
                 echoed: 0,
             })),
+            remote_forwards,
+            dial_host: ip.to_string(),
+            dial_port: port,
+            user: user.to_string(),
         })
     }
 
@@ -438,6 +478,26 @@ impl RusshExecConn {
     /// connected, not-yet-shared value, before it's stored for the session.
     pub fn set_sudo_password(&mut self, pw: Option<String>) {
         self.sudo_password = pw;
+    }
+
+    /// This connection's handle and remote-forward dispatch table, for
+    /// `russh_tunnel.rs` to open an additional tunnel channel on the SAME
+    /// dial rather than a new one — exec, PTY, and now tunnels are all just
+    /// more channels on one connection. `russh_tunnel`'s functions are generic
+    /// over `client::Handler`, so they take this exact type without needing
+    /// to know anything about `ClientHandler` beyond its existing bound.
+    pub fn tunnel_handle(&self) -> (Arc<Handle<ClientHandler>>, RemoteForwards) {
+        (self.handle.clone(), self.remote_forwards.clone())
+    }
+
+    /// Whether this connection was dialed to `ip:port` as `user`. A tunnel
+    /// request names its own ip/user/port independently of `session_id` (the
+    /// ssh2 fallback dials fresh with them every time and never had a reason
+    /// to check), so before reusing this connection for a tunnel, confirm
+    /// it's actually a connection to the target the caller asked for, rather
+    /// than trusting that `session_id` alone implies a match.
+    pub fn dial_matches(&self, ip: &str, port: u16, user: &str) -> bool {
+        self.dial_host == ip && self.dial_port == port && self.user == user
     }
 
     pub async fn exec_command_full(&self, command: &str) -> Result<CmdOutput, String> {

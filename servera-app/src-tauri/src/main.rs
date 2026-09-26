@@ -12,6 +12,7 @@ mod known_hosts;
 mod vscode_remote;
 mod vault;
 mod russh_client;
+mod russh_tunnel;
 
 use ai_config::{AiConfig, AiConfigManager};
 use profile_manager::{Profile, ProfileManager};
@@ -69,6 +70,13 @@ struct AppState {
     auto_trust_sessions: Mutex<HashSet<String>>,
     log_streams: Mutex<HashMap<String, LogStreamHandle>>,
     tunnels: Mutex<HashMap<String, SshTunnel>>,
+    /// A tunnel opened on an existing `fast_exec` connection's handle rather
+    /// than a fresh ssh2 dial — see `create_tunnel`. Keyed by the same
+    /// `tunnel_id` space as `tunnels`; a given id lives in exactly one of the
+    /// two maps, never both. Dropping the value stops the tunnel (its own
+    /// `Drop` impl tears down the listener/forward), so `close_tunnel`/
+    /// `stop_all_tunnels` just need to remove the entry.
+    russh_tunnels: Mutex<HashMap<String, russh_tunnel::RusshTunnel>>,
     wireguard: wireguard::GatewaySlot,
     system: Mutex<System>,
 }
@@ -84,6 +92,7 @@ impl AppState {
             host_key_channels: Mutex::new(HashMap::new()),
             auto_trust_sessions: Mutex::new(HashSet::new()),
             log_streams: Mutex::new(HashMap::new()),
+            russh_tunnels: Mutex::new(HashMap::new()),
             tunnels: Mutex::new(HashMap::new()),
             wireguard: Mutex::new(None),
             system: Mutex::new(System::new_all()),
@@ -664,6 +673,8 @@ fn disconnect_all(state: State<'_, AppState>) {
             tunnel.stop_flag.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
+    // Dropping each value stops it — see RusshTunnel's Drop impl.
+    state.russh_tunnels.lock().unwrap_or_else(|p| p.into_inner()).clear();
 
     // Dropping the senders wakes anything blocked on a prompt so a half-finished
     // handshake can't resolve against the next connection's session id.
@@ -1579,6 +1590,53 @@ async fn create_tunnel(
             &app, &state.wireguard, &ip, port, proxy_jump.as_deref(), wg_mode.as_deref(),
         )?;
 
+        // If this session already has a working russh fast-path connection
+        // (see try_russh_primary_session), open the tunnel as another channel
+        // on it instead of a fresh ssh2 dial — a session only ever has one if
+        // establish_session's ssh2-only cases (proxy_jump, agent-only auth)
+        // don't apply, which "fast_exec exists for this session_id" already
+        // captures. dial_matches guards against reusing it for a mismatched
+        // target — session_id alone doesn't guarantee the caller's ip/user/
+        // port agree with what this connection actually dialed.
+        if let Some(conn) = fast_exec_snapshot(&state, &session_id).filter(|c| c.dial_matches(&dial_ip, dial_port, &user)) {
+            let (handle, remote_forwards) = conn.tunnel_handle();
+            let russh_result = tokio::runtime::Handle::current().block_on(async {
+                match tunnel_type.as_str() {
+                    "local" => {
+                        let rh = remote_host.as_deref().unwrap_or("127.0.0.1").to_string();
+                        let rp = remote_port.unwrap_or(80);
+                        russh_tunnel::start_local_forward(handle, local_port, &rh, rp).await
+                    }
+                    "dynamic" => russh_tunnel::start_dynamic_forward(handle, local_port).await,
+                    "remote" => {
+                        let lh = remote_host.as_deref().unwrap_or("127.0.0.1").to_string();
+                        let lp = remote_port.unwrap_or(80);
+                        russh_tunnel::start_remote_forward(handle, remote_forwards, local_port, &lh, lp).await
+                    }
+                    other => Err(russh_tunnel::TunnelStartError::Ssh(format!("Unknown tunnel type: {other}"))),
+                }
+            });
+            match russh_result {
+                Ok(tunnel) => {
+                    let info = TunnelInfo {
+                        id: tunnel_id.clone(),
+                        tunnel_type: tunnel.tunnel_type.clone(),
+                        local_port: tunnel.local_port,
+                        remote_host: tunnel.remote_host.clone(),
+                        remote_port: tunnel.remote_port,
+                    };
+                    state.russh_tunnels.lock().unwrap_or_else(|p| p.into_inner()).insert(tunnel_id, tunnel);
+                    return Ok(info);
+                }
+                // LocalBind means the ssh2 path would fail on the exact same
+                // bind and should say so directly, not retry and fail again
+                // less clearly. Anything SSH-side falls through to a fresh
+                // ssh2 dial below.
+                Err(russh_tunnel::TunnelStartError::LocalBind(msg)) => return Err(msg),
+                Err(russh_tunnel::TunnelStartError::Ssh(_)) => {}
+            }
+        }
+
         let tunnel = match tunnel_type.as_str() {
             "local" => {
                 let rh = remote_host.as_deref().unwrap_or("127.0.0.1");
@@ -1624,6 +1682,10 @@ async fn create_tunnel(
 
 #[tauri::command]
 fn close_tunnel(state: State<'_, AppState>, tunnel_id: String) -> Result<(), String> {
+    // A given tunnel_id lives in exactly one of the two maps.
+    if state.russh_tunnels.lock().unwrap_or_else(|p| p.into_inner()).remove(&tunnel_id).is_some() {
+        return Ok(()); // dropping it stops it — see RusshTunnel's Drop impl
+    }
     let mut tunnels = state.tunnels.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(tunnel) = tunnels.remove(&tunnel_id) {
         tunnel.stop_flag.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1635,14 +1697,24 @@ fn close_tunnel(state: State<'_, AppState>, tunnel_id: String) -> Result<(), Str
 
 #[tauri::command]
 fn get_active_tunnels(state: State<'_, AppState>) -> Vec<TunnelInfo> {
-    let tunnels = state.tunnels.lock().unwrap_or_else(|p| p.into_inner());
-    let mut infos: Vec<TunnelInfo> = tunnels.iter().map(|(id, t)| TunnelInfo {
+    let russh_tunnels = state.russh_tunnels.lock().unwrap_or_else(|p| p.into_inner());
+    let mut infos: Vec<TunnelInfo> = russh_tunnels.iter().map(|(id, t)| TunnelInfo {
         id: id.clone(),
         tunnel_type: t.tunnel_type.clone(),
         local_port: t.local_port,
         remote_host: t.remote_host.clone(),
         remote_port: t.remote_port,
     }).collect();
+    drop(russh_tunnels);
+
+    let tunnels = state.tunnels.lock().unwrap_or_else(|p| p.into_inner());
+    infos.extend(tunnels.iter().map(|(id, t)| TunnelInfo {
+        id: id.clone(),
+        tunnel_type: t.tunnel_type.clone(),
+        local_port: t.local_port,
+        remote_host: t.remote_host.clone(),
+        remote_port: t.remote_port,
+    }));
     drop(tunnels);
 
     // The WireGuard gateway shows up as a synthetic tunnel; the id embeds the
@@ -1669,6 +1741,8 @@ async fn stop_all_tunnels(app: AppHandle, state: State<'_, AppState>) -> Result<
             tunnel.stop_flag.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
+    // Dropping each value stops it — see RusshTunnel's Drop impl.
+    state.russh_tunnels.lock().unwrap_or_else(|p| p.into_inner()).clear();
     wireguard::stop_gateway(&app, &state.wireguard);
     Ok(())
 }
