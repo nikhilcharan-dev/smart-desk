@@ -11,6 +11,7 @@ mod wireguard;
 mod known_hosts;
 mod vscode_remote;
 mod vault;
+mod russh_client;
 
 use ai_config::{AiConfig, AiConfigManager};
 use profile_manager::{Profile, ProfileManager};
@@ -27,6 +28,18 @@ use sysinfo::{System, Disks};
 
 type SharedSession = Arc<Mutex<Option<SshConnection>>>;
 type SharedExecConn = Arc<Mutex<Option<SshExecConn>>>;
+/// The additive russh "fast path" connection — see russh_client.rs. Present
+/// only for direct (no proxy_jump), password/key-file sessions where the
+/// russh connect attempt succeeded; absent otherwise, in which case callers
+/// fall back to the ssh2 `exec_conns` path unchanged.
+///
+/// A plain `std::sync::Mutex` is enough even though `RusshExecConn`'s own
+/// methods are async: every use of this outer lock is a quick get/set/clone
+/// that never holds the guard across an `.await` (clone the `Option` out,
+/// drop the guard, then await the clone) — the actual async work happens
+/// inside `RusshExecConn`, which manages its own `tokio::sync::Mutex` for the
+/// one piece of per-call state (the persistent ping channel) that needs it.
+type SharedFastExec = Arc<Mutex<Option<russh_client::RusshExecConn>>>;
 type SharedChannel = Arc<Mutex<Option<ssh2::Channel>>>;
 type MfaSender = tokio::sync::oneshot::Sender<Vec<String>>;
 type HostKeySender = tokio::sync::oneshot::Sender<bool>;
@@ -41,6 +54,13 @@ struct LogStreamHandle {
 struct AppState {
     sessions: Mutex<HashMap<String, SharedSession>>,
     exec_conns: Mutex<HashMap<String, SharedExecConn>>,
+    fast_exec: Mutex<HashMap<String, SharedFastExec>>,
+    /// The russh PTY for a session whose *whole* primary connection won on the
+    /// fast path (see `try_russh_primary_session`) — present exactly when
+    /// `sessions` has NO entry for that id, never both. `send_ssh_input`/
+    /// `resize_terminal`/close paths check this first, falling back to
+    /// `sessions` (ssh2) when absent.
+    russh_ptys: Mutex<HashMap<String, russh_client::RusshPtySession>>,
     mfa_channels: Mutex<HashMap<String, MfaSender>>,
     host_key_channels: Mutex<HashMap<String, HostKeySender>>,
     // Session ids that trust an unknown host key on first sight instead of
@@ -58,6 +78,8 @@ impl AppState {
         Self {
             sessions: Mutex::new(HashMap::new()),
             exec_conns: Mutex::new(HashMap::new()),
+            fast_exec: Mutex::new(HashMap::new()),
+            russh_ptys: Mutex::new(HashMap::new()),
             mfa_channels: Mutex::new(HashMap::new()),
             host_key_channels: Mutex::new(HashMap::new()),
             auto_trust_sessions: Mutex::new(HashSet::new()),
@@ -112,6 +134,46 @@ impl AppState {
         if let Some(exec) = removed {
             *lock_exec(&exec) = None;
         }
+    }
+
+    fn get_fast_exec(&self, id: &str) -> Option<SharedFastExec> {
+        let guard = self.fast_exec.lock().unwrap_or_else(|p| p.into_inner());
+        guard.get(id).cloned()
+    }
+
+    fn ensure_fast_exec(&self, id: &str) -> SharedFastExec {
+        let mut guard = self.fast_exec.lock().unwrap_or_else(|p| p.into_inner());
+        guard.entry(id.to_string()).or_insert_with(|| Arc::new(Mutex::new(None))).clone()
+    }
+
+    fn close_fast_exec(&self, id: &str) {
+        let mut guard = self.fast_exec.lock().unwrap_or_else(|p| p.into_inner());
+        let removed = guard.remove(id);
+        drop(guard);
+        if let Some(exec) = removed {
+            *exec.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        }
+    }
+
+    fn get_russh_pty(&self, id: &str) -> Option<russh_client::RusshPtySession> {
+        let guard = self.russh_ptys.lock().unwrap_or_else(|p| p.into_inner());
+        guard.get(id).cloned()
+    }
+
+    fn set_russh_pty(&self, id: &str, pty: russh_client::RusshPtySession) {
+        let mut guard = self.russh_ptys.lock().unwrap_or_else(|p| p.into_inner());
+        guard.insert(id.to_string(), pty);
+    }
+
+    /// Dropping the removed `RusshPtySession` drops its `input_tx`; the
+    /// reader/writer task's `input_rx.recv()` then returns `None` and the
+    /// task exits on its own — no separate stop-flag needed, unlike ssh2's
+    /// session (which needs `*lock_session(&session) = None` for the same
+    /// reason: an `Arc` clone the reader thread holds would otherwise keep
+    /// it alive).
+    fn close_russh_pty(&self, id: &str) {
+        let mut guard = self.russh_ptys.lock().unwrap_or_else(|p| p.into_inner());
+        guard.remove(id);
     }
 
     fn register_mfa(&self, id: &str, tx: MfaSender) {
@@ -184,6 +246,71 @@ fn lock_session(session: &SharedSession) -> std::sync::MutexGuard<'_, Option<Ssh
 /// Helper to lock an exec-conn mutex, recovering from poisoned state.
 fn lock_exec(conn: &SharedExecConn) -> std::sync::MutexGuard<'_, Option<SshExecConn>> {
     conn.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Attempt the *whole* primary session — PTY, exec, and latency together —
+/// on the russh fast path in one shot. On success, populates `fast_exec` and
+/// `russh_ptys` and returns `(fingerprint, detected_remote_os)`; the caller
+/// returns the fingerprint directly and skips ssh2 (`SshConnection`/
+/// `SshExecConn`) entirely for this session. On *any* failure — auth, the
+/// PTY channel failing to open, anything — returns `Err` having touched no
+/// state at all, and the caller falls through to the existing ssh2 path
+/// unchanged. This is a fallback, not a second attempt run alongside a
+/// successful one: unlike Phase 2's exec-only probe, a session's PTY and exec
+/// both come from the same backend, never a mix.
+///
+/// Falling through to ssh2 after russh already ran its own TOFU check does
+/// *not* double-prompt the user: both backends read/write the same
+/// `known_hosts.json` with byte-identical fingerprints (verified in the
+/// Phase 1/2 plan doc entry), so a host russh just prompted-and-stored is
+/// simply `Known` by the time ssh2's own check runs.
+///
+/// Only attempted when `establish_session` wouldn't need something this
+/// backend can't do yet: no `proxy_jump` (Phase 5), and a password or key
+/// file present (no ssh-agent/Pageant client here — see russh_client.rs's
+/// module docs). Must be called from inside `block_in_place`, as both call
+/// sites already are — `block_on` is only safe from a thread that is not
+/// itself driving an async task.
+fn try_russh_primary_session(
+    state: &AppState,
+    app: &AppHandle,
+    session_id: &str,
+    dial_ip: &str,
+    dial_port: u16,
+    user: &str,
+    password: Option<&str>,
+    private_key: Option<&str>,
+    dial_jump: Option<&str>,
+    remote_os: Option<ssh_client::RemoteOs>,
+    sudo_password: Option<String>,
+) -> Result<(String, ssh_client::RemoteOs), String> {
+    if dial_jump.is_some() {
+        return Err("proxy_jump: not supported on the russh fast path yet".into());
+    }
+    if password.is_none() && private_key.is_none() {
+        return Err("no password or key file: agent-only auth not supported on the russh fast path yet".into());
+    }
+
+    tokio::runtime::Handle::current().block_on(async {
+        let mut conn = russh_client::RusshExecConn::connect(
+            dial_ip, dial_port, user, password, private_key, app, session_id, remote_os,
+        ).await?;
+        conn.set_sudo_password(sudo_password);
+
+        // Opened before anything is committed to AppState: if this fails, the
+        // function returns Err having touched no shared state, and the caller
+        // falls through to ssh2 cleanly — no partial/half-registered session.
+        let pty = conn.open_pty(app.clone(), session_id.to_string()).await?;
+
+        let detected_os = conn.remote_os;
+        let fingerprint = conn.host_key_fingerprint.clone().unwrap_or_default();
+
+        let fast_slot = state.ensure_fast_exec(session_id);
+        *fast_slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(conn);
+        state.set_russh_pty(session_id, pty);
+
+        Ok((fingerprint, detected_os))
+    })
 }
 
 /* =========================
@@ -271,6 +398,7 @@ async fn connect_to_profile(
     state: State<'_, AppState>,
     profile_id: String,
     session_id: String,
+    primary: Option<bool>,
 ) -> Result<String, String> {
     tokio::task::block_in_place(|| {
         // The user vouched for this host by saving it as a profile, so trust an
@@ -301,6 +429,31 @@ async fn connect_to_profile(
             profile.wg_mode.as_deref(),
         )?;
 
+        let stored_os = profiles[profile_idx].remote_os.as_ref().map(|s| ssh_client::RemoteOs::from_str(s));
+        // Captured before the possible `mgr.save(profiles)` below moves the vector.
+        let conn_user = profiles[profile_idx].user.clone();
+        let conn_key_path = profiles[profile_idx].private_key_path.clone();
+        let sudo_password = profile_manager::get_password("servera-sudo", &key_user).ok();
+
+        // Try the whole primary session on russh first; ssh2 below is the
+        // fallback, not a second attempt run alongside a successful one —
+        // see try_russh_primary_session. Split panes (primary: false) always
+        // use ssh2 today; reusing the main session's russh connection for a
+        // pane's PTY channel too is a follow-up, not done yet.
+        if primary != Some(false) {
+            if let Ok((fingerprint, detected_os)) = try_russh_primary_session(
+                &state, &app, &session_id, &dial_ip, dial_port, &conn_user,
+                password.as_deref(), conn_key_path.as_deref(), dial_jump.as_deref(),
+                stored_os, sudo_password.clone(),
+            ) {
+                if stored_os.is_none() {
+                    profiles[profile_idx].remote_os = Some(detected_os.as_str().to_string());
+                    let _ = mgr.save(profiles);
+                }
+                return Ok(fingerprint);
+            }
+        }
+
         let conn = SshConnection::new(
             &dial_ip,
             &profile.user,
@@ -318,14 +471,20 @@ async fn connect_to_profile(
         *guard = Some(conn);
         drop(guard);
 
-        let stored_os = profiles[profile_idx].remote_os.as_ref().map(|s| ssh_client::RemoteOs::from_str(s));
+        // A TermHub split pane is only a PTY: background commands go through the
+        // main session's exec connection, so a second one (with its own OS
+        // probe and keepalive thread) would be pure overhead.
+        if primary == Some(false) {
+            spawn_read_thread(session_id, session, app);
+            return Ok(fingerprint);
+        }
 
         let exec_conn = SshExecConn::connect(
             &dial_ip,
-            &profiles[profile_idx].user,
+            &conn_user,
             dial_port,
             password.as_deref(),
-            profiles[profile_idx].private_key_path.as_deref(),
+            conn_key_path.as_deref(),
             dial_jump.as_deref(),
             &app,
             &session_id,
@@ -341,7 +500,7 @@ async fn connect_to_profile(
         // Attach the profile's sudo password (from the keyring) so elevated
         // commands can escalate without re-prompting.
         let mut exec_conn = exec_conn;
-        exec_conn.set_sudo_password(profile_manager::get_password("servera-sudo", &key_user).ok());
+        exec_conn.set_sudo_password(sudo_password);
 
         let exec = state.ensure_exec_conn(&session_id);
         *lock_exec(&exec) = Some(exec_conn);
@@ -367,11 +526,27 @@ async fn start_ssh_session(
     password: Option<String>,
     private_key: Option<String>,
     proxy_jump: Option<String>,
+    primary: Option<bool>,
 ) -> Result<String, String> {
     tokio::task::block_in_place(|| {
         let (dial_ip, dial_port, dial_jump) = wireguard::resolve_first_hop(
             &app, &state.wireguard, &ip, port, proxy_jump.as_deref(), None,
         )?;
+
+        // Try the whole primary session on russh first; ssh2 below is the
+        // fallback, not a second attempt run alongside a successful one —
+        // see try_russh_primary_session. Split panes (primary: false) always
+        // use ssh2 today; reusing the main session's russh connection for a
+        // pane's PTY channel too is a follow-up, not done yet.
+        if primary != Some(false) {
+            if let Ok((fingerprint, _os)) = try_russh_primary_session(
+                &state, &app, &session_id, &dial_ip, dial_port, &user,
+                password.as_deref(), private_key.as_deref(), dial_jump.as_deref(),
+                None, None,
+            ) {
+                return Ok(fingerprint);
+            }
+        }
 
         let conn = SshConnection::new(&dial_ip, &user, dial_port, password.as_deref(), private_key.as_deref(), dial_jump.as_deref(), &app, &session_id)?;
         let fingerprint = conn.host_key_fingerprint.clone().unwrap_or_default();
@@ -381,7 +556,14 @@ async fn start_ssh_session(
         *guard = Some(conn);
         drop(guard);
 
+        // Split panes skip the exec connection — see connect_to_profile.
+        if primary == Some(false) {
+            spawn_read_thread(session_id, session, app);
+            return Ok(fingerprint);
+        }
+
         let exec_conn = SshExecConn::connect(&dial_ip, &user, dial_port, password.as_deref(), private_key.as_deref(), dial_jump.as_deref(), &app, &session_id, None)?;
+
         let exec = state.ensure_exec_conn(&session_id);
         *lock_exec(&exec) = Some(exec_conn);
         spawn_exec_keepalive_thread(exec);
@@ -410,6 +592,11 @@ fn forget_known_host(app: AppHandle, host: String, port: u16) -> Result<(), Stri
 
 #[tauri::command]
 fn send_ssh_input(state: State<'_, AppState>, session_id: String, input: String) -> Result<(), String> {
+    // A session's PTY is exactly one of these, never both — see russh_ptys'
+    // doc comment on AppState.
+    if let Some(pty) = state.get_russh_pty(&session_id) {
+        return pty.send_input(&input);
+    }
     let session = state.get_session(&session_id).ok_or("No session found")?;
     let mut guard = lock_session(&session);
     if let Some(conn) = guard.as_mut() {
@@ -423,6 +610,8 @@ fn send_ssh_input(state: State<'_, AppState>, session_id: String, input: String)
 fn close_ssh_session(state: State<'_, AppState>, session_id: String) {
     state.close_session(&session_id);
     state.close_exec_conn(&session_id);
+    state.close_fast_exec(&session_id);
+    state.close_russh_pty(&session_id);
 }
 
 /// Full teardown for logout: drop every SSH session (main terminal *and* every
@@ -447,6 +636,18 @@ fn disconnect_all(state: State<'_, AppState>) {
     for exec in execs {
         *lock_exec(&exec) = None;
     }
+
+    let fast_execs: Vec<SharedFastExec> = {
+        let mut guard = state.fast_exec.lock().unwrap_or_else(|p| p.into_inner());
+        guard.drain().map(|(_, c)| c).collect()
+    };
+    for exec in fast_execs {
+        *exec.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+
+    // Dropping each RusshPtySession drops its input_tx, which is what stops
+    // that session's reader/writer task — see close_russh_pty's doc comment.
+    state.russh_ptys.lock().unwrap_or_else(|p| p.into_inner()).clear();
 
     {
         let mut streams = state.log_streams.lock().unwrap_or_else(|p| p.into_inner());
@@ -473,6 +674,9 @@ fn disconnect_all(state: State<'_, AppState>) {
 
 #[tauri::command]
 fn resize_terminal(state: State<'_, AppState>, session_id: String, cols: u32, rows: u32) -> Result<(), String> {
+    if let Some(pty) = state.get_russh_pty(&session_id) {
+        return pty.resize(cols, rows);
+    }
     if let Some(session) = state.get_session(&session_id) {
         let mut guard = lock_session(&session);
         if let Some(conn) = guard.as_mut() {
@@ -482,8 +686,20 @@ fn resize_terminal(state: State<'_, AppState>, session_id: String, cols: u32, ro
     Ok(())
 }
 
+/// Clone the fast-path connection out from under its std `Mutex` (never held
+/// across an `.await`) and hand back an owned value the caller can await —
+/// see `SharedFastExec`'s doc comment for why a plain `Mutex` is fine here.
+fn fast_exec_snapshot(state: &AppState, session_id: &str) -> Option<russh_client::RusshExecConn> {
+    let slot = state.get_fast_exec(session_id)?;
+    let guard = slot.lock().unwrap_or_else(|p| p.into_inner());
+    guard.clone()
+}
+
 #[tauri::command]
 async fn exec_ssh_command(state: State<'_, AppState>, session_id: String, command: String) -> Result<String, String> {
+    if let Some(conn) = fast_exec_snapshot(&state, &session_id) {
+        return conn.exec_command_auto(&command).await;
+    }
     let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
     tokio::task::block_in_place(|| {
         let guard = lock_exec(&exec);
@@ -501,12 +717,47 @@ async fn exec_ssh_command(state: State<'_, AppState>, session_id: String, comman
 /// normal user (e.g. `ss -tlnp` without process names).
 #[tauri::command]
 async fn exec_ssh_command_sudo(state: State<'_, AppState>, session_id: String, command: String) -> Result<String, String> {
+    if let Some(conn) = fast_exec_snapshot(&state, &session_id) {
+        return conn.exec_command_sudo(&command).await;
+    }
     let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
     tokio::task::block_in_place(|| {
         let guard = lock_exec(&exec);
         guard.as_ref().ok_or_else(|| "No active exec session".to_string())
             .and_then(|conn| conn.exec_command_sudo(&command))
     })
+}
+
+/// Measures round-trip SSH latency for a session. When the russh fast-path
+/// connection is up (see russh_client.rs), this is one real round trip on a
+/// dedicated channel that nothing else touches. Otherwise it falls back to
+/// timing a lightweight `echo` command over the shared ssh2 exec connection —
+/// several round trips (channel open + exec + close), not one, and it can
+/// share a queue with SFTP/Dashboard polling, so a busy connection there skips
+/// the sample rather than timing the queue instead of the network.
+#[tauri::command]
+async fn get_connection_latency(state: State<'_, AppState>, session_id: String) -> Result<Option<u64>, String> {
+    if let Some(conn) = fast_exec_snapshot(&state, &session_id) {
+        return conn.latency().await;
+    }
+    let exec = match state.get_exec_conn(&session_id) {
+        Some(e) => e,
+        None => return Ok(None),
+    };
+    let result = tokio::task::block_in_place(|| {
+        let guard = match exec.try_lock() {
+            Ok(g) => g,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
+        };
+        let conn = match guard.as_ref() {
+            Some(c) => c,
+            None => return Ok(None),
+        };
+        let start = std::time::Instant::now();
+        conn.exec_command("echo ok").map(|_| Some(start.elapsed().as_millis() as u64))
+    });
+    result
 }
 
 
@@ -1726,6 +1977,7 @@ fn main() {
             resize_terminal,
             exec_ssh_command,
             exec_ssh_command_sudo,
+            get_connection_latency,
             // Profiles
             save_profile,
             has_sudo_password,

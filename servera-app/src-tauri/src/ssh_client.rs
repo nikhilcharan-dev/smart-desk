@@ -18,10 +18,12 @@ const READ_BUF_SIZE: usize = 8192;
 
 /// PTY read pacing. The interactive channel is non-blocking, so its reader has
 /// to sleep between attempts. It polls tight while output is arriving and backs
-/// off geometrically once the channel goes quiet, reaching the ceiling after
-/// roughly a quarter second of silence.
+/// off geometrically once the channel goes quiet. The ceiling bounds how long
+/// server-initiated output (a build log, `ping`, `htop` redraws) can sit in the
+/// channel before it is read, so it is kept below a frame's worth of delay —
+/// keystroke echo never waits on it anyway, see `ReadPacer`.
 const READ_POLL_MIN: Duration = Duration::from_millis(1);
-const READ_POLL_MAX: Duration = Duration::from_millis(120);
+const READ_POLL_MAX: Duration = Duration::from_millis(15);
 
 /// Reads per pass before the reader yields the session lock, so a flood of
 /// output cannot starve `send_ssh_input`.
@@ -141,8 +143,68 @@ impl Drop for SshConnection {
 
 /// Shell-escape a string for safe interpolation into remote commands.
 /// Wraps the value in single quotes and escapes any embedded single quotes.
-fn shell_escape(s: &str) -> String {
+pub(crate) fn shell_escape(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+// ── OS/root detection: pure classifiers, shared across backends ────────────
+//
+// Split out of `SshExecConn::detect_os`/`detect_root` so `russh_client.rs`'s
+// connect path runs the exact same interpretation of `uname -s`/`ver`/`id -u`
+// output as the ssh2 path, rather than a hand-copied duplicate that could
+// silently drift. Only "how the output is read" moved here — "how the command
+// is run and its output collected" stays backend-specific.
+
+pub(crate) fn classify_os_from_uname(output: &str) -> Option<RemoteOs> {
+    let name = output.trim().to_lowercase();
+    if name.contains("linux") {
+        Some(RemoteOs::Linux)
+    } else if name.contains("darwin") {
+        Some(RemoteOs::Darwin)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn classify_os_from_ver(output: &str) -> Option<RemoteOs> {
+    if output.to_lowercase().contains("windows") {
+        Some(RemoteOs::Windows)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn classify_is_root(output: &str) -> bool {
+    output.trim() == "0"
+}
+
+#[cfg(test)]
+mod os_classify_tests {
+    use super::*;
+
+    #[test]
+    fn uname_classifies_linux_and_darwin() {
+        assert_eq!(classify_os_from_uname("Linux\n"), Some(RemoteOs::Linux));
+        assert_eq!(classify_os_from_uname("Darwin\n"), Some(RemoteOs::Darwin));
+        assert_eq!(classify_os_from_uname(""), None);
+        assert_eq!(classify_os_from_uname("command not found"), None);
+    }
+
+    #[test]
+    fn ver_classifies_windows_only() {
+        assert_eq!(
+            classify_os_from_ver("Microsoft Windows [Version 10.0.26200]"),
+            Some(RemoteOs::Windows)
+        );
+        assert_eq!(classify_os_from_ver("bash: ver: command not found"), None);
+    }
+
+    #[test]
+    fn root_is_exactly_uid_zero() {
+        assert!(classify_is_root("0\n"));
+        assert!(!classify_is_root("1000\n"));
+        assert!(!classify_is_root(""));
+    }
 }
 
 /// Escape a string for a PowerShell single-quoted literal: `'` is doubled.
@@ -376,6 +438,9 @@ fn establish_session(
             drop(sock);
         };
         drop(listener); // stop accepting once the bridge is established
+        // Both ends of the loopback bridge carry interactive SSH traffic; with
+        // Nagle on this end, small packets stall behind delayed ACKs.
+        let _ = server_sock.set_nodelay(true);
 
         // Setup piping
         let mut chan_reader = channel;
@@ -526,7 +591,7 @@ impl SshExecConn {
             if ch.exec("id -u").is_ok() {
                 let mut s = String::new();
                 let _ = ch.read_to_string(&mut s);
-                return s.trim() == "0";
+                return classify_is_root(&s);
             }
         }
         false
@@ -538,9 +603,9 @@ impl SshExecConn {
             if ch.exec("uname -s").is_ok() {
                 let mut s = String::new();
                 let _ = ch.read_to_string(&mut s);
-                let name = s.trim().to_lowercase();
-                if name.contains("linux") { return RemoteOs::Linux; }
-                if name.contains("darwin") { return RemoteOs::Darwin; }
+                if let Some(os) = classify_os_from_uname(&s) {
+                    return os;
+                }
             }
         }
 
@@ -549,7 +614,9 @@ impl SshExecConn {
             if ch.exec("ver").is_ok() {
                 let mut s = String::new();
                 let _ = ch.read_to_string(&mut s);
-                if s.to_lowercase().contains("windows") { return RemoteOs::Windows; }
+                if let Some(os) = classify_os_from_ver(&s) {
+                    return os;
+                }
             }
         }
 
@@ -608,7 +675,7 @@ impl SshExecConn {
     /// to ask for a password over a non-interactive channel. Both are fixed by
     /// re-running through the elevation ladder, which supplies the password (or
     /// NOPASSWD) that the bare attempt lacked.
-    fn looks_like_permission_failure(out: &CmdOutput) -> bool {
+    pub(crate) fn looks_like_permission_failure(out: &CmdOutput) -> bool {
         if out.code == 0 {
             return false;
         }
@@ -1609,6 +1676,20 @@ pub struct SshTunnel {
     pub tunnel_type: String,
 }
 
+/// How long a tunnel's accept loop sleeps when no client is waiting. It only
+/// delays the *start* of a forwarded connection, never data on an open one.
+const TUNNEL_ACCEPT_POLL: Duration = Duration::from_millis(10);
+
+/// Per-connection socket setup for a client accepted by a forward listener.
+/// The listener is non-blocking so its loop can see the stop flag, and on
+/// Windows an accepted socket inherits that — the piping threads would then
+/// read `WouldBlock` and drop the connection. Nagle is off so request/response
+/// traffic through the tunnel is not held back waiting for ACKs.
+fn prepare_forwarded_socket(sock: &std::net::TcpStream) {
+    let _ = sock.set_nonblocking(false);
+    let _ = sock.set_nodelay(true);
+}
+
 /// Start a local port forward (-L): binds local_port, forwards to remote_host:remote_port through SSH
 pub fn start_local_forward(
     ip: &str,
@@ -1641,6 +1722,7 @@ pub fn start_local_forward(
         while !flag.load(std::sync::atomic::Ordering::Relaxed) {
             match listener.accept() {
                 Ok((client, _)) => {
+                    prepare_forwarded_socket(&client);
                     let sess_clone = sess.clone();
                     let rh = rh.clone();
                     let flag = flag.clone();
@@ -1686,7 +1768,7 @@ pub fn start_local_forward(
                     });
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(100));
+                    thread::sleep(TUNNEL_ACCEPT_POLL);
                 }
                 Err(_) => break,
             }
@@ -1730,6 +1812,7 @@ pub fn start_dynamic_forward(
         while !flag.load(std::sync::atomic::Ordering::Relaxed) {
             match listener.accept() {
                 Ok((mut client, _)) => {
+                    prepare_forwarded_socket(&client);
                     let sess_clone = sess.clone();
                     let flag = flag.clone();
                     thread::spawn(move || {
@@ -1813,7 +1896,7 @@ pub fn start_dynamic_forward(
                     });
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(100));
+                    thread::sleep(TUNNEL_ACCEPT_POLL);
                 }
                 Err(_) => break,
             }
@@ -1874,6 +1957,7 @@ pub fn start_remote_forward(
                     let flag = flag.clone();
                     thread::spawn(move || {
                         if let Ok(local_conn) = std::net::TcpStream::connect(format!("{}:{}", lh, lp)) {
+                            let _ = local_conn.set_nodelay(true);
                             let mut local_reader = match local_conn.try_clone() {
                                 Ok(c) => c,
                                 Err(_) => return,
@@ -1902,7 +1986,7 @@ pub fn start_remote_forward(
                                     Ok(0) => break,
                                     Ok(n) => { if local_writer.write_all(&buf[..n]).is_err() { break; } }
                                     Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                                        thread::sleep(Duration::from_millis(10));
+                                        thread::sleep(Duration::from_millis(1));
                                         continue;
                                     }
                                     Err(_) => break,
@@ -1914,7 +1998,7 @@ pub fn start_remote_forward(
                 }
                 Err(ref e) if e.code() == ssh2::ErrorCode::Session(-37) => {
                     // -37 is LIBSSH2_ERROR_EAGAIN
-                    thread::sleep(Duration::from_millis(100));
+                    thread::sleep(TUNNEL_ACCEPT_POLL);
                 }
                 Err(_) => break,
             }
@@ -1991,9 +2075,14 @@ pub fn spawn_read_thread(
         let error_event = format!("ssh-error:{}", session_id);
         let mut last_keepalive = std::time::Instant::now();
         let mut backoff = READ_POLL_MIN;
+        // Everything read in one pass goes to the WebView as a single event.
+        // Bytes of a UTF-8 sequence split across reads are carried over rather
+        // than decoded into replacement characters.
+        let mut pending: Vec<u8> = Vec::with_capacity(READ_BUF_SIZE * MAX_READS_PER_PASS);
 
         loop {
             let mut read_something = false;
+            let mut fatal: Option<String> = None;
 
             {
                 // Recover from poisoned mutex instead of panicking
@@ -2017,8 +2106,7 @@ pub fn spawn_read_thread(
                         Ok(0) => break,
                         Ok(n) => {
                             read_something = true;
-                            let data = String::from_utf8_lossy(&buf[..n]).to_string();
-                            let _ = app_handle.emit(&event_name, data);
+                            pending.extend_from_slice(&buf[..n]);
                             // A short read means the channel is drained; asking
                             // again would just return WouldBlock.
                             if n < buf.len() {
@@ -2029,13 +2117,25 @@ pub fn spawn_read_thread(
                             if e.kind() != std::io::ErrorKind::WouldBlock
                                 && e.kind() != std::io::ErrorKind::TimedOut
                             {
-                                let _ = app_handle.emit(&error_event, e.to_string());
-                                return;
+                                fatal = Some(e.to_string());
                             }
                             break;
                         }
                     }
                 }
+            }
+
+            // Emitted after the session lock is released, so serialising the
+            // payload never delays `send_ssh_input`.
+            let complete = if fatal.is_some() { pending.len() } else { utf8_complete_len(&pending) };
+            if complete > 0 {
+                let data = String::from_utf8_lossy(&pending[..complete]).into_owned();
+                pending.drain(..complete);
+                let _ = app_handle.emit(&event_name, data);
+            }
+            if let Some(err) = fatal {
+                let _ = app_handle.emit(&error_event, err);
+                return;
             }
 
             // Tight while output is flowing, geometric back-off once it stops.
@@ -2054,9 +2154,33 @@ pub fn spawn_read_thread(
     });
 }
 
+/// Length of the prefix of `bytes` that ends on a UTF-8 character boundary.
+/// Only an *incomplete* trailing sequence (at most 3 bytes) is held back;
+/// genuinely invalid bytes are passed through for lossy decoding.
+pub(crate) fn utf8_complete_len(bytes: &[u8]) -> usize {
+    match std::str::from_utf8(bytes) {
+        Ok(_) => bytes.len(),
+        Err(e) if e.error_len().is_none() => e.valid_up_to(),
+        Err(_) => bytes.len(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A multi-byte character cut by a read boundary is held for the next pass
+    /// instead of being emitted as replacement characters.
+    #[test]
+    fn utf8_split_sequence_is_held_back() {
+        let s = "ok \u{2714}".as_bytes(); // the check mark is 3 bytes
+        assert_eq!(utf8_complete_len(s), s.len());
+        assert_eq!(utf8_complete_len(&s[..s.len() - 1]), 3);
+        assert_eq!(utf8_complete_len(&s[..s.len() - 2]), 3);
+        assert_eq!(utf8_complete_len(b""), 0);
+        // Invalid bytes are not held forever.
+        assert_eq!(utf8_complete_len(b"a\xffb"), 3);
+    }
 
     /// A nudge that lands while the reader is mid-pass must not be lost — it is
     /// consumed on the next `wait`, which returns at once.
