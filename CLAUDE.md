@@ -62,7 +62,9 @@ npm run format               # Biome auto-format
 
 **Backend (Rust + Tauri 2):**
 - Entry: `servera-app/src-tauri/src/main.rs` — registers ~80 Tauri commands
-- `ssh_client.rs` — SSH connection management and SFTP operations using the `ssh2` crate
+- `russh_client.rs` — the SSH connection (`RusshExecConn`, on the `russh` crate): dial and ProxyJump chain, PTY, exec and sudo, log streams. Children: `russh_client_auth.rs` (agent, key file, password, keyboard-interactive/MFA) and `russh_client_files.rs` (SFTP and its sudo fallbacks)
+- `russh_tunnel.rs` — `-L`/`-D`/`-R` tunnels over a `RusshExecConn`'s connection
+- `ssh_client.rs` — types and helpers shared by the above (`RemoteOs`, `FileNode`, `CmdOutput`, sudo sentinels, shell escaping)
 - `ai_provider.rs` — Multi-provider AI integration (Ollama, OpenAI, Gemini, AWS Bedrock) with streaming support
 - `ai_config.rs` — AI configuration persistence to `~/.servera/ai_config.json`
 - `profile_manager.rs` — SSH profile storage to `~/.servera/profiles.json`
@@ -73,13 +75,18 @@ npm run format               # Biome auto-format
 - `ssh_config/`, `vscode_remote.rs`, `os_support/` — `~/.ssh/config` import, VS Code Remote launch, per-OS metric/package commands
 - Credentials stored via OS keyring (`keyring` crate)
 
-**Connections are per session id, not global.** `AppState` holds two maps keyed by session id:
-`sessions` (interactive PTYs, `Arc<Mutex<Option<SshConnection>>>`) and `exec_conns` (a second
-SSH connection per session used by every `exec_ssh_command`). Log streams and tunnels each open
-their own connection on top. Things that follow from that and are easy to get wrong:
-- Each PTY has a reader thread (`spawn_read_thread`) that also pings every 10s; each exec
-  connection has `spawn_exec_keepalive_thread`. Both retire when their map entry is cleared.
-- UI polling must never be the thing keeping a connection alive — the keepalive threads are.
+**Connections are per session id, not global.** `AppState.conns` maps a session id to one
+`RusshExecConn` (one russh connection), and `russh_ptys` maps a terminal id to its PTY. The PTY,
+every exec, the latency probe, SFTP, log streams and tunnels are all *channels* on that one
+connection, so nothing queues behind a lock. Things that follow from that and are easy to get wrong:
+- A split pane (`primary: false`) is a PTY channel on the host's existing connection
+  (`find_conn_matching` / `dial_matches`), not a connection of its own. Closing it must close its
+  channel: a dropped russh `Channel` is NOT closed on the server.
+- A tunnel or log stream with no session of its own dials a connection and owns it, jump hosts
+  included, for as long as it runs (`tunnel_handle` returns the owner to hold).
+- Keepalive is the transport's (russh), not the UI's: UI polling must never be what keeps a
+  connection alive.
+- There is no ssh2 any more. A russh failure is the error the user sees; nothing falls back.
 
 **IPC Pattern:** React components call Rust functions via `invoke("command_name", { args })`. Rust functions are annotated with `#[tauri::command]` and registered in `main.rs` via `invoke_handler`.
 
@@ -96,14 +103,17 @@ their own connection on top. Things that follow from that and are easy to get wr
 
 - **Frontend**: React 19 with hooks (no class components, no state management library). JSX files (not TSX).
 - **Styling**: Single global CSS file (`index.css`) with CSS custom properties for theming. Dark theme with `--bg-*`, `--text-*`, `--accent-*` variables.
-- **Rust async**: Uses `tokio` runtime. SSH session is stored in a global mutex (`lazy_static`-style pattern via `std::sync::Mutex`).
+- **Rust async**: Uses `tokio` runtime. SSH is async russh; `AppState` keeps its maps behind `std::sync::Mutex` (never held across an `.await`). `os_support` probes are synchronous, so commands reach them through `blocking_exec` inside `block_in_place`.
 - **Linting**: ESLint for `servera-app`, Biome for `servera-web` — different tools, don't mix them.
 - **Bundle targets**: Windows (NSIS), Linux (DEB + AppImage). macOS builds configured but no DMG target in current config.
 - **App identifier**: `com.servera.smartdesk`
 - **Tests**: the Rust backend has `#[cfg(test)]` unit tests — run them with `cargo test`
-  from `servera-app/src-tauri` (17 as of Sept 2026, in `os_support`, `ssh_client` and
-  `wireguard`). `cargo test --lib` fails: the crate is a binary, so the tests live in
-  the `--bin servera` target. Neither npm project (`servera-app` frontend, `servera-web`)
+  from `servera-app/src-tauri` (38 as of Dec 2026, in `os_support`, `russh_client`,
+  `russh_tunnel`, `ssh_client` and `wireguard`). `cargo test --lib` fails: the crate is a
+  binary, so the tests live in the `--bin servera` target. One more test, `live_rig`, is
+  `#[ignore]`d: it needs three disposable Docker SSH containers (setup in the headers of
+  `src/russh_client_live_test.rs` and `src/russh_client_features_live_test.rs`) and is run with
+  `cargo test live_rig -- --ignored --nocapture --test-threads=1`. Never point it at a real host. Neither npm project (`servera-app` frontend, `servera-web`)
   has a JS test framework configured — no vitest/jest/playwright in either `package.json`.
 
 ## graphify

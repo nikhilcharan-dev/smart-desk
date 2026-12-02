@@ -13,5 +13,3 @@ The following VM OS types are currently not explicitly supported by Servera, whi
 - openSUSE (missing zypper package manager support)
 - Alpine Linux (missing apk package manager support)
 
-# Architecture Upgrades
-- Migrate from `ssh2` to `russh` (async SSH/SFTP for pipeline support and faster large file transfers)

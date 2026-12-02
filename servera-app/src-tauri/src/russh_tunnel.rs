@@ -1,11 +1,10 @@
-//! russh-backed SSH tunnels — local (-L), dynamic/SOCKS5 (-D) and remote
-//! (-R) forwards — additive, not a replacement. `create_tunnel` in main.rs
-//! only routes a tunnel here when the session already has a russh fast-path
-//! connection to the same target (see `try_russh_tunnel`); every other tunnel
-//! still goes through `ssh_client::start_*_forward` unchanged.
+//! SSH tunnels — local (-L), dynamic/SOCKS5 (-D) and remote (-R) forwards —
+//! as channels on a russh connection. `create_tunnel` in main.rs opens one on
+//! the session's own connection when it is to the same target, and on a
+//! connection dialed for the purpose otherwise.
 //!
-//! What this fixes over the ssh2 versions, by construction rather than by
-//! tuning:
+//! What this fixes over the ssh2 implementation it replaced, by construction
+//! rather than by tuning:
 //! - -L/-D shared one blocking `ssh2::Session` between both directions of a
 //!   forwarded connection. A read parked waiting for server data held the lock
 //!   the opposite direction needed in order to write, so one direction could
@@ -54,7 +53,7 @@ const SOCKS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Upper bound on waiting for the server to answer a `tcpip-forward` or
 /// `cancel-tcpip-forward` request. Binding a port is instant on the server; a
 /// reply this late means the connection is gone but not yet detected, and the
-/// caller is better off falling back to a freshly dialed ssh2 connection.
+/// caller is better off with an error than a tunnel that never comes up.
 const REMOTE_FORWARD_REPLY_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The listen address sent with every `tcpip-forward` request. `0.0.0.0` is
@@ -72,13 +71,10 @@ const PUMP_BUF_SIZE: usize = 32 * 1024;
 /// differently.
 #[derive(Debug)]
 pub enum TunnelStartError {
-    /// The local listener could not bind. The ssh2 path binds the same port
-    /// the same way, so falling back to it would only fail again, slower —
-    /// the caller surfaces this directly instead.
+    /// The local listener could not bind (the port is taken, or not allowed).
     LocalBind(String),
     /// Anything on the SSH side (remote listen refused or timed out, the
-    /// port already forwarded on this connection). The caller falls back to
-    /// the ssh2 path, which dials its own connection.
+    /// port already forwarded on this connection).
     Ssh(String),
 }
 
@@ -91,9 +87,7 @@ impl std::fmt::Display for TunnelStartError {
 }
 impl std::error::Error for TunnelStartError {}
 
-/// A running russh tunnel. Carries the same four public fields as
-/// `ssh_client::SshTunnel`, filled in the same way, so `get_active_tunnels`
-/// reports a tunnel identically whichever backend runs it.
+/// A running tunnel, with the four fields `get_active_tunnels` reports.
 ///
 /// Dropping it stops the tunnel: the `-L`/`-D` listener closes, every
 /// forwarded connection's task ends (closing its channel), and for `-R` the
@@ -112,6 +106,20 @@ pub struct RusshTunnel {
     /// forwarded connection's task hold a receiver, and `stopped()` resolves
     /// once the sender is gone.
     _stop: watch::Sender<()>,
+    /// Whatever the connection this tunnel rides on needs alive for as long as
+    /// the tunnel is — its jump hosts, see `RusshExecConn::tunnel_handle`. The
+    /// tunnel's own tasks hold the target session, but not the sessions it is
+    /// carried over. Declared after `_stop` so the tasks are told to end
+    /// before the hosts they ride on go away.
+    _owner: Option<std::sync::Arc<dyn std::any::Any + Send + Sync>>,
+}
+
+impl RusshTunnel {
+    /// Hold `owner` until this tunnel is dropped.
+    #[allow(dead_code)] // The app uses it; examples/russh_tunnel_e2e.rs has no jump hosts.
+    pub fn keep_alive(&mut self, owner: std::sync::Arc<dyn std::any::Any + Send + Sync>) {
+        self._owner = Some(owner);
+    }
 }
 
 impl Drop for RusshTunnel {
@@ -237,6 +245,7 @@ pub async fn start_local_forward<H: client::Handler + 'static>(
         remote_port,
         tunnel_type: "local".to_string(),
         cleanup: None,
+        _owner: None,
         _stop: stop_tx,
     })
 }
@@ -286,6 +295,7 @@ pub async fn start_dynamic_forward<H: client::Handler + 'static>(
         remote_port: 0,
         tunnel_type: "dynamic".to_string(),
         cleanup: None,
+        _owner: None,
         _stop: stop_tx,
     })
 }
@@ -394,6 +404,7 @@ pub async fn start_remote_forward<H: client::Handler + 'static>(
         remote_port: bound as u16,
         tunnel_type: "remote".to_string(),
         cleanup: Some(cleanup),
+        _owner: None,
         _stop: stop_tx,
     })
 }

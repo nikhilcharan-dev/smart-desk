@@ -1,8 +1,16 @@
-//! Live, end-to-end checks for `RusshExecConn::connect` and
-//! `RusshExecConn::connect_via_jumps` against a disposable Docker SSH rig.
-//! `#[ignore]`d, so a plain `cargo test` never needs the rig. Run with:
+//! Live, end-to-end checks against a disposable Docker SSH rig. This file is
+//! the ProxyJump half (`RusshExecConn::connect` / `connect_via_jumps`); the
+//! rest of the backend - SFTP, sudo, key/agent/MFA auth, panes, log streams,
+//! tunnels, the Tauri commands - is `russh_client_features_live_test.rs`, which
+//! the single `live_rig` test below runs afterwards (a process can host only
+//! one Tauri app). `#[ignore]`d, so a plain `cargo test` never needs the rig.
+//! Run with:
 //!
-//!   cargo test live_ -- --ignored --nocapture
+//!   cargo test live_rig -- --ignored --nocapture --test-threads=1
+//!
+//! `LIVE_ONLY=sftp,sudo,log,panes,tunnels,commands,key,agent,mfa,loss` limits
+//! the second half to those sections (this half always runs). The feature
+//! half also needs `servera-russh-mfa` on 12224 (see its header).
 //!
 //! The rig is local throwaway containers only — never a real host or a real
 //! credential:
@@ -50,14 +58,14 @@ fn bastion(host: &str, port: u16) -> JumpHop {
 
 /// An async SSH bug tends to hang silently instead of failing, so every await
 /// in here carries its own bound.
-async fn bounded<T>(what: &str, fut: impl Future<Output = T>) -> T {
+pub(super) async fn bounded<T>(what: &str, fut: impl Future<Output = T>) -> T {
     match tokio::time::timeout(Duration::from_secs(60), fut).await {
         Ok(v) => v,
         Err(_) => panic!("{what}: still pending after 60s"),
     }
 }
 
-async fn run(conn: &RusshExecConn, cmd: &str) -> String {
+pub(super) async fn run(conn: &RusshExecConn, cmd: &str) -> String {
     bounded(cmd, conn.exec_command(cmd))
         .await
         .unwrap_or_else(|e| panic!("`{cmd}` failed: {e}"))
@@ -96,9 +104,11 @@ fn short(fp: &str) -> String {
 /// sshd processes on the bastion other than its listener — the per-connection
 /// ones. The bastion container is this test's alone, so any left after
 /// everything is dropped would be a jump session leaked by a chain.
-fn bastion_sshd_sessions() -> Vec<String> {
+pub(super) fn bastion_sshd_sessions() -> Vec<String> {
     let out = std::process::Command::new("docker")
-        .args(["exec", "servera-russh-bastion", "ps", "-o", "args"])
+        // `-e`: without a selector ps lists only the invoking user's processes on
+        // its own tty, which never includes sshd's per-connection ones.
+        .args(["exec", "servera-russh-bastion", "ps", "-eo", "args"])
         .output()
         .expect("run `docker exec` against the bastion");
     String::from_utf8_lossy(&out.stdout)
@@ -124,7 +134,7 @@ fn lan_address_reaching(port: u16) -> Option<String> {
 
 #[test]
 #[ignore = "needs the disposable Docker SSH rig described in this file's docs"]
-fn live_proxyjump_chain() {
+fn live_rig() {
     let mut ctx = tauri::generate_context!();
     ctx.config_mut().identifier = TEST_IDENTIFIER.into();
     ctx.config_mut().app.windows.clear();
@@ -149,11 +159,27 @@ fn live_proxyjump_chain() {
     }
     let _cleanup = RemoveOnDrop(data_dir.clone());
 
-    tauri::async_runtime::block_on(async move {
-        tokio::time::timeout(Duration::from_secs(600), scenarios(handle, data_dir.join("known_hosts.json")))
-            .await
-            .expect("the whole live run must finish within 10 minutes");
-    });
+    // A debug build's async poll frames are large (every temporary of an async
+    // fn body gets its own slot), and libtest's 2 MiB thread stack is not
+    // enough for the longer scenarios. The code under test is not what needs it.
+    let run = std::thread::Builder::new()
+        .name("live-rig".into())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(move || {
+            tauri::async_runtime::block_on(async move {
+                let store = data_dir.join("known_hosts.json");
+                tokio::time::timeout(Duration::from_secs(600), scenarios(handle.clone(), store))
+                    .await
+                    .expect("the ProxyJump scenarios must finish within 10 minutes");
+                tokio::time::timeout(Duration::from_secs(900), Box::pin(super::features_live_test::scenarios(handle)))
+                    .await
+                    .expect("the feature scenarios must finish within 15 minutes");
+            })
+        })
+        .expect("spawn the live-rig thread");
+    if let Err(panic) = run.join() {
+        std::panic::resume_unwind(panic);
+    }
 }
 
 async fn scenarios(app: AppHandle, store: std::path::PathBuf) {
@@ -242,6 +268,9 @@ async fn scenarios(app: AppHandle, store: std::path::PathBuf) {
     bounded("eof", up.eof()).await.expect("eof");
     let counted = bounded("wc result", read_command_channel(&mut up)).await;
     assert_eq!(counted.stdout.trim(), "4000000");
+    // A live channel pins its session (and so the jump session under it); this one
+    // is no longer needed, and holding it to the end of the run would look like a leak.
+    drop(up);
     println!("[2-hop] 4,000,000 bytes down and 4,000,000 bytes up through the chain: ok");
 
     // Concurrent both-ways transfer on two channels at once.

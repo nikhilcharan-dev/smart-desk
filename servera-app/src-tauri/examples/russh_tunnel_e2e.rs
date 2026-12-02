@@ -99,7 +99,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // ── 2. -R, the actual bug this phase fixes: a payload LARGER than one
-    // transfer chunk (the ssh2 path used 4MB chunks; russh's default max
+    // transfer chunk (the old ssh2 path used 4MB chunks; russh's default max
     // packet size is far smaller) sent from inside the container back to a
     // listener on this machine, through the forwarded port, must arrive
     // byte-for-byte — not truncated at the first WouldBlock. ──────────────

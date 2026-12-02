@@ -26,19 +26,6 @@ pub enum Verdict {
     Changed { stored: String },
 }
 
-/// Human-readable name for an ssh2 host key type.
-pub fn key_type_name(t: ssh2::HostKeyType) -> &'static str {
-    match t {
-        ssh2::HostKeyType::Rsa => "ssh-rsa",
-        ssh2::HostKeyType::Dss => "ssh-dss",
-        ssh2::HostKeyType::Ecdsa256 => "ecdsa-sha2-nistp256",
-        ssh2::HostKeyType::Ecdsa384 => "ecdsa-sha2-nistp384",
-        ssh2::HostKeyType::Ecdsa521 => "ecdsa-sha2-nistp521",
-        ssh2::HostKeyType::Ed25519 => "ssh-ed25519",
-        _ => "unknown",
-    }
-}
-
 /// Colon-separated hex fingerprint of a raw host key blob.
 pub fn fingerprint_hex(key: &[u8]) -> String {
     key.iter().map(|b| format!("{:02x}", b)).collect::<Vec<_>>().join(":")
@@ -110,30 +97,12 @@ pub fn is_loopback_host(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost")
 }
 
-/// Verify a presented host key before authentication. Blocks the calling thread
-/// on a user prompt when the host is new. Returns an error (refusing the
-/// connection) on a changed key, a rejected prompt, or a timeout.
-///
-/// `ssh2`'s connect path is synchronous and runs inside `block_in_place`, which
-/// is what makes blocking here (via `block_on`) safe. Anything running on a
-/// bare tokio task — the russh client handler's `check_server_key`, notably —
-/// must call [`verify_async`] directly instead: `block_on` from inside an
-/// already-running async task panics rather than blocks.
-pub fn verify(
-    app: &AppHandle,
-    session_id: &str,
-    host: &str,
-    port: u16,
-    fingerprint: &str,
-    key_type: &str,
-) -> Result<(), String> {
-    tokio::runtime::Handle::current().block_on(verify_async(app, session_id, host, port, fingerprint, key_type))
-}
-
-/// Async core of [`verify`]. Awaits the user's host-key prompt directly instead
-/// of blocking a thread, so it is safe to call from any async context — the
-/// russh client handler runs on a plain tokio task, not inside `block_in_place`.
-pub async fn verify_async(
+/// Verify a presented host key before authentication. Awaits the user's
+/// prompt when the host is new, so it is safe from any async context — the
+/// russh client handler's `check_server_key` runs on a plain tokio task.
+/// Returns an error (refusing the connection) on a changed key, a rejected
+/// prompt, or a timeout.
+pub async fn verify(
     app: &AppHandle,
     session_id: &str,
     host: &str,
@@ -172,11 +141,8 @@ pub async fn verify_async(
                 "key_type": key_type,
             }));
 
-            // Wait for the user's answer, with a 2-minute cap. `verify` (the sync
-            // wrapper) puts this whole async fn inside its own `block_on`, so
-            // awaiting here — rather than blocking again — still blocks that
-            // wrapper's caller thread exactly as before; called directly as
-            // `verify_async`, it suspends the task instead of the thread.
+            // Wait for the user's answer, with a 2-minute cap. Suspends the
+            // task, not a thread.
             let timeout = std::time::Duration::from_secs(120);
             let accepted = match tokio::time::timeout(timeout, rx).await {
                 Ok(Ok(v)) => v,

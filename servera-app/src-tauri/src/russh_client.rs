@@ -1,45 +1,41 @@
-//! russh-backed "fast" exec connection — additive, not a replacement.
+//! The SSH backend: one russh connection per session, carrying everything the
+//! app does to a host as channels on it — the interactive PTY, one-shot
+//! commands (`exec_*`, sudo, the latency probe), SFTP and file operations
+//! (`russh_client_files.rs`), log streams, and -L/-D/-R tunnels
+//! (`russh_tunnel.rs`). Channels are independent async streams, so none of
+//! them queues behind another and there is no lock to hold across a command.
 //!
-//! See docs/superpowers/plans/2026-09-26-russh-migration.md for the full
-//! rationale. Short version: `exec_ssh_command`/`exec_ssh_command_sudo`/
-//! `get_connection_latency` move here, as do -L/-D/-R tunnels opened for the
-//! host this connection is already dialed to (channels on this connection,
-//! see russh_tunnel.rs). SFTP and ProxyJump stay on the existing ssh2
-//! `SshExecConn` — it shares one `ssh2::Session` across exec *and* SFTP, so
-//! swapping only the exec half out from under it would take SFTP down too. A `RusshExecConn`
-//! is a second, independent connection dialed alongside the ssh2 one; if it
-//! fails to connect for any reason, the caller falls back to the ssh2 exec
-//! path exactly as before — this module is never the only way to run a
-//! command.
+//! See docs/superpowers/plans/2026-09-26-russh-migration.md for the history.
 //!
-//! Deliberately out of scope here (route through ssh2 instead until it
-//! lands): ssh-agent/Pageant auth (`ssh_client.rs`'s `authenticate_session`
-//! tries the agent before a key file or password — this module has no agent
-//! client yet).
+//! A connection may be reached through a ProxyJump chain (`dial`,
+//! `connect_via_jumps`): each hop is a `direct-tcpip` channel on the one
+//! before it, fed to `russh::client::connect_stream` as the next session's
+//! transport.
 //!
-//! ProxyJump (Phase 5) exists here as `RusshExecConn::connect_via_jumps`, but
-//! nothing routes to it yet: `try_russh_primary_session` still sends every
-//! proxy-jumped connection to ssh2 until a separate integration step switches
-//! it over.
+//! Authentication (agent, key file, password, keyboard-interactive MFA) lives
+//! in `russh_client_auth.rs`.
 
 use crate::known_hosts;
 use crate::russh_tunnel::RemoteForwards;
 use crate::ssh_client::{
-    classify_is_root, classify_os_from_uname, classify_os_from_ver, shell_escape, CmdOutput,
-    RemoteOs, SshExecConn,
+    classify_is_root, classify_os_from_uname, classify_os_from_ver, looks_like_permission_failure,
+    shell_escape, CmdOutput, RemoteOs, SUDO_PASSWORD_INCORRECT, SUDO_PASSWORD_REQUIRED,
 };
 use russh::client::{self, Handle};
-use russh::keys::{PrivateKey, PrivateKeyWithHashAlg};
 use russh::ChannelMsg;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
+#[path = "russh_client_auth.rs"]
+mod auth;
+#[path = "russh_client_files.rs"]
+mod files;
+
 /// `russh::client::Handler::Error` needs `From<russh::Error> + Send + Debug`.
 /// A plain `String` doesn't implement `From<russh::Error>`, so this thin
 /// wrapper exists only to carry the descriptive refusal text (in particular,
-/// `known_hosts::verify_async`'s detailed TOFU-mismatch message) all the way
+/// `known_hosts::verify`'s detailed TOFU-mismatch message) all the way
 /// out of `client::connect` unchanged, the same way the ssh2 path's `Result<_,
 /// String>` does today.
 #[derive(Debug)]
@@ -121,7 +117,7 @@ impl client::Handler for ClientHandler {
             return Ok(true);
         }
 
-        known_hosts::verify_async(
+        known_hosts::verify(
             &self.app,
             &self.session_id,
             &self.host,
@@ -190,7 +186,12 @@ pub struct RusshExecConn {
     pub is_root: bool,
     pub sudo_password: Option<String>,
     pub host_key_fingerprint: Option<String>,
-    ping: Arc<tokio::sync::Mutex<PingChannel>>,
+    /// `None` for a connection dialed without probes (`dial(.., probe: false)`)
+    /// — the ones that only exist to carry a tunnel, a log stream or a fleet
+    /// command, and have no TopBar latency to report.
+    ping: Option<Arc<tokio::sync::Mutex<PingChannel>>>,
+    /// The cached SFTP subsystem for short file operations; see `files.rs`.
+    sftp: files::SftpSlot,
     /// Shared with this connection's `ClientHandler` — see its field doc.
     remote_forwards: RemoteForwards,
     /// The dial target and login this connection was opened with, so a
@@ -213,6 +214,11 @@ pub struct RusshExecConn {
 enum PtyCommand {
     Input(Vec<u8>),
     Resize(u32, u32),
+}
+
+/// A running log stream. Dropping it stops the stream.
+pub struct LogStream {
+    _stop: tokio::sync::oneshot::Sender<()>,
 }
 
 /// A PTY channel opened on a `RusshExecConn`'s connection. Cheap to store and
@@ -239,22 +245,12 @@ impl RusshPtySession {
     }
 }
 
-/// Load a private key file the same way `ssh_client.rs`'s
-/// `authenticate_session` does: no passphrase support (it calls
-/// `userauth_pubkey_file(user, None, path, None)` — the last `None` is the
-/// passphrase). An encrypted key fails to sign under either backend today;
-/// this is an existing limitation carried over unchanged, not a new gap.
-fn load_private_key(path: &str) -> Result<PrivateKey, String> {
-    PrivateKey::read_openssh_file(Path::new(path)).map_err(|e| e.to_string())
-}
-
 // ── Dialing: one hop, or a ProxyJump chain of them ─────────────────────────
 
 /// One jump host in a ProxyJump chain: where it is, who to log in as, and the
 /// same password/key-file credentials `RusshExecConn::connect` takes for the
 /// target (the key file is tried first, as there).
 #[derive(Clone)]
-#[allow(dead_code)] // Nothing routes to ProxyJump on russh yet — see `connect_via_jumps`.
 pub struct JumpHop {
     pub host: String,
     pub port: u16,
@@ -322,7 +318,7 @@ const DIRECT_TCPIP_ORIGINATOR: (&str, u32) = ("127.0.0.1", 22);
 const CHAIN_STEP_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Bound on each hop's handshake within a ProxyJump chain: the same 30 s plus
-/// the 120 s `known_hosts::verify_async` already gives the user to answer a
+/// the 120 s `known_hosts::verify` already gives the user to answer a
 /// host-key prompt from inside `check_server_key`, so a slow answer is never
 /// cut short.
 const CHAIN_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30 + 120);
@@ -338,36 +334,6 @@ fn client_config() -> Arc<client::Config> {
         keepalive_interval: Some(Duration::from_secs(15)),
         ..Default::default()
     })
-}
-
-/// Key file first, then password — the order `connect` has always tried them
-/// in, with the same failure message.
-async fn authenticate(
-    handle: &mut Handle<ClientHandler>,
-    user: &str,
-    password: Option<&str>,
-    private_key: Option<&str>,
-) -> Result<(), String> {
-    if let Some(key_path) = private_key {
-        if let Ok(key) = load_private_key(key_path) {
-            let with_alg = PrivateKeyWithHashAlg::new(Arc::new(key), None);
-            if matches!(
-                handle.authenticate_publickey(user, with_alg).await,
-                Ok(russh::client::AuthResult::Success)
-            ) {
-                return Ok(());
-            }
-        }
-    }
-    if let Some(pwd) = password {
-        if matches!(
-            handle.authenticate_password(user, pwd).await,
-            Ok(russh::client::AuthResult::Success)
-        ) {
-            return Ok(());
-        }
-    }
-    Err("Authentication failed: No valid method succeeded.".into())
 }
 
 /// Await `fut`, bounded by `limit` when there is one.
@@ -437,7 +403,7 @@ async fn open_hop(
     within(
         bounded.then_some(CHAIN_STEP_TIMEOUT),
         "Authentication",
-        authenticate(&mut handle, hop.user, hop.password, hop.private_key),
+        auth::authenticate(&mut handle, hop.user, hop.password, hop.private_key, app, session_id),
     )
     .await?;
     let fingerprint = fingerprint_out.lock().unwrap_or_else(|p| p.into_inner()).clone();
@@ -576,16 +542,34 @@ async fn detect_root(handle: &Handle<ClientHandler>, remote_os: RemoteOs) -> boo
 /// Read one exec channel to completion, matching ssh2's `exec_command_full`
 /// shape (stdout, stderr, exit code) so the sudo-fallback logic above can be
 /// shared verbatim between backends.
+/// How long to wait, after a command's output has ended, for its exit status
+/// and the channel close that follow it.
+const EXIT_STATUS_GRACE: Duration = Duration::from_secs(5);
+
 async fn read_command_channel(channel: &mut russh::Channel<client::Msg>) -> CmdOutput {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut code: i32 = -1;
+    let mut eof = false;
     loop {
-        match channel.wait().await {
+        // sshd sends the exit status AFTER the channel's EOF, then closes. Stopping
+        // at EOF loses it for any command quiet enough to be done by then (chmod,
+        // mkdir, mv, rm), which would then look like a failure with code -1. Read
+        // on to the close, but do not trust a server that never sends one.
+        let next = if eof {
+            match tokio::time::timeout(EXIT_STATUS_GRACE, channel.wait()).await {
+                Ok(msg) => msg,
+                Err(_) => break,
+            }
+        } else {
+            channel.wait().await
+        };
+        match next {
             Some(ChannelMsg::Data { data }) => stdout.extend_from_slice(&data),
             Some(ChannelMsg::ExtendedData { data, .. }) => stderr.extend_from_slice(&data),
             Some(ChannelMsg::ExitStatus { exit_status }) => code = exit_status as i32,
-            Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => break,
+            Some(ChannelMsg::Eof) => eof = true,
+            Some(ChannelMsg::Close) | None => break,
             Some(_) => {}
         }
     }
@@ -596,16 +580,86 @@ async fn read_command_channel(channel: &mut russh::Channel<client::Msg>) -> CmdO
     }
 }
 
+/// Parse a profile's `proxy_jump` string (`user@host:port,user@host:port`)
+/// into dial order: the first hop in the result is the one this machine dials
+/// itself. The string reads back to front — its LAST entry is dialed first,
+/// each earlier one through the one after it, and the target through its first
+/// entry — which is how `establish_session` has always read it, and why
+/// `wireguard::resolve_first_hop` rewrites the last entry. A hop with no user
+/// is `root`, one with no (or an unparseable) port is 22.
+///
+/// Jump hops carry no password or key file: they authenticate through the
+/// agent or keyboard-interactive only, exactly as they did on ssh2.
+pub(crate) fn parse_proxy_jump(spec: &str) -> Vec<JumpHop> {
+    let mut hops: Vec<JumpHop> = spec
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| {
+            let (user, host_part) = match entry.find('@') {
+                Some(at) => (&entry[..at], &entry[at + 1..]),
+                None => ("root", entry),
+            };
+            let (host, port) = match host_part.find(':') {
+                Some(colon) => (&host_part[..colon], host_part[colon + 1..].parse().unwrap_or(22)),
+                None => (host_part, 22),
+            };
+            JumpHop {
+                host: host.to_string(),
+                port,
+                user: user.to_string(),
+                password: None,
+                private_key: None,
+            }
+        })
+        .collect();
+    hops.reverse();
+    hops
+}
+
+/// Where and as whom to connect — the target, after any WireGuard rewrite.
+pub struct DialTarget<'a> {
+    pub ip: &'a str,
+    pub port: u16,
+    pub user: &'a str,
+    pub password: Option<&'a str>,
+    pub private_key: Option<&'a str>,
+    /// The profile's `proxy_jump` string, as `wireguard::resolve_first_hop`
+    /// returned it. See `parse_proxy_jump` for how it is read.
+    pub proxy_jump: Option<&'a str>,
+}
+
 impl RusshExecConn {
-    /// Dial and authenticate a second, independent connection alongside the
-    /// caller's existing ssh2 session. `ip`/`port` are the already-resolved
-    /// dial target (post-WireGuard-rewrite), matching `SshExecConn::connect`.
-    ///
-    /// Deliberately narrower than `SshExecConn::connect`: no `proxy_jump`
-    /// parameter (`connect_via_jumps` is the ProxyJump variant, not routed to
-    /// yet), and no ssh-agent attempt (route agent-only auth through ssh2
-    /// until an agent client is added here) — both are the caller's
-    /// responsibility to gate on before calling this at all.
+    /// Dial and authenticate a connection to `target`, through its ProxyJump
+    /// chain if it has one. `probe` runs the OS/root detection and opens the
+    /// persistent latency channel — what a session's primary connection wants.
+    /// A connection that only carries a tunnel, a log stream or one fleet
+    /// command passes `false` and skips those round trips.
+    pub async fn dial(
+        target: &DialTarget<'_>,
+        app: &AppHandle,
+        session_id: &str,
+        fixed_os: Option<RemoteOs>,
+        probe: bool,
+    ) -> Result<Self, String> {
+        let jumps = target.proxy_jump.map(parse_proxy_jump).unwrap_or_default();
+        let hops: Vec<HopSpec<'_>> = jumps
+            .iter()
+            .map(HopSpec::from)
+            .chain(std::iter::once(HopSpec {
+                host: target.ip,
+                port: target.port,
+                user: target.user,
+                password: target.password,
+                private_key: target.private_key,
+            }))
+            .collect();
+        Self::from_chain(dial_chain(&hops, app, session_id).await?, fixed_os, probe).await
+    }
+
+    /// Dial and authenticate a direct connection. `ip`/`port` are the
+    /// already-resolved dial target (post-WireGuard-rewrite).
+    #[allow(dead_code)] // The app goes through `dial`; the live tests use this one.
     pub async fn connect(
         ip: &str,
         port: u16,
@@ -617,31 +671,24 @@ impl RusshExecConn {
         fixed_os: Option<RemoteOs>,
     ) -> Result<Self, String> {
         let target = HopSpec { host: ip, port, user, password, private_key };
-        Self::from_chain(dial_chain(&[target], app, session_id).await?, fixed_os).await
+        Self::from_chain(dial_chain(&[target], app, session_id).await?, fixed_os, true).await
     }
 
-    /// `connect`, but reaching the target through `jump_chain` — ProxyJump on
-    /// russh. `jump_chain` is in dial order: its first hop is dialed directly
-    /// from this machine (so it is the hop `wireguard::resolve_first_hop`
-    /// would rewrite), each later hop through a `direct-tcpip` channel on the
-    /// one before it, and the target through the last. Each such channel is
-    /// handed to `russh::client::connect_stream` as the next session's
-    /// transport — the loopback listener and piping threads
-    /// `establish_session` needs for ssh2 have no equivalent here.
+    /// `connect`, but reaching the target through `jump_chain` — ProxyJump.
+    /// `jump_chain` is in dial order: its first hop is dialed directly from
+    /// this machine (so it is the hop `wireguard::resolve_first_hop` rewrites),
+    /// each later hop through a `direct-tcpip` channel on the one before it,
+    /// and the target through the last. Each such channel is handed to
+    /// `russh::client::connect_stream` as the next session's transport.
     ///
     /// Every hop, jump hosts included, goes through `ClientHandler`'s host-key
     /// check under its own host:port before any credential is sent to it; see
     /// `skips_host_key_check` for the one exemption, which only the first hop
     /// can qualify for. `host_key_fingerprint` is the target's. The jump
     /// sessions live exactly as long as the returned connection. An empty
-    /// `jump_chain` is exactly `connect`.
-    ///
-    /// Not routed to yet: `try_russh_primary_session` still sends every
-    /// proxy-jumped connection to ssh2. When it is, note that
-    /// `establish_session` reads a `proxy_jump` string back to front — the
-    /// LAST entry is dialed first — so reproducing ssh2's hop order from the
-    /// same string means reversing the parsed list before passing it here.
-    #[allow(dead_code)] // Nothing routes to ProxyJump on russh yet — see above.
+    /// `jump_chain` is exactly `connect`. `parse_proxy_jump` produces a
+    /// `jump_chain` from a profile's string.
+    #[allow(dead_code)] // The app goes through `dial`; the live tests use this one.
     pub async fn connect_via_jumps(
         jump_chain: &[JumpHop],
         ip: &str,
@@ -658,28 +705,35 @@ impl RusshExecConn {
             .map(HopSpec::from)
             .chain(std::iter::once(HopSpec { host: ip, port, user, password, private_key }))
             .collect();
-        Self::from_chain(dial_chain(&hops, app, session_id).await?, fixed_os).await
+        Self::from_chain(dial_chain(&hops, app, session_id).await?, fixed_os, true).await
     }
 
     /// Everything after authentication — the OS/root probes and the
-    /// persistent latency channel — done the same way whether the session
-    /// was dialed directly or through jump hosts.
-    async fn from_chain(chain: DialedChain, fixed_os: Option<RemoteOs>) -> Result<Self, String> {
+    /// persistent latency channel when `probe` — done the same way whether the
+    /// session was dialed directly or through jump hosts. Without them the OS
+    /// is `fixed_os` or Linux, and the login is assumed not to be root.
+    async fn from_chain(chain: DialedChain, fixed_os: Option<RemoteOs>, probe: bool) -> Result<Self, String> {
         let handle = Arc::new(chain.handle);
-        let remote_os = match fixed_os {
-            Some(os) => os,
-            None => detect_os(&handle).await,
-        };
-        let is_root = detect_root(&handle, remote_os).await;
+        let (remote_os, is_root, ping) = if probe {
+            let remote_os = match fixed_os {
+                Some(os) => os,
+                None => detect_os(&handle).await,
+            };
+            let is_root = detect_root(&handle, remote_os).await;
 
-        let ping_channel = handle
-            .channel_open_session()
-            .await
-            .map_err(|e| e.to_string())?;
-        ping_channel
-            .exec(false, &b"cat"[..])
-            .await
-            .map_err(|e| e.to_string())?;
+            let ping_channel = handle
+                .channel_open_session()
+                .await
+                .map_err(|e| e.to_string())?;
+            ping_channel
+                .exec(false, &b"cat"[..])
+                .await
+                .map_err(|e| e.to_string())?;
+            let ping = PingChannel { channel: ping_channel, echoed: 0 };
+            (remote_os, is_root, Some(Arc::new(tokio::sync::Mutex::new(ping))))
+        } else {
+            (fixed_os.unwrap_or(RemoteOs::Linux), false, None)
+        };
 
         Ok(Self {
             handle,
@@ -687,10 +741,8 @@ impl RusshExecConn {
             is_root,
             sudo_password: None,
             host_key_fingerprint: chain.host_key_fingerprint,
-            ping: Arc::new(tokio::sync::Mutex::new(PingChannel {
-                channel: ping_channel,
-                echoed: 0,
-            })),
+            ping,
+            sftp: files::SftpSlot::default(),
             remote_forwards: chain.remote_forwards,
             dial_host: chain.dial_host,
             dial_port: chain.dial_port,
@@ -734,6 +786,7 @@ impl RusshExecConn {
 
         tokio::spawn(async move {
             let event_name = format!("ssh-output:{}", session_id);
+            let error_event = format!("ssh-error:{}", session_id);
             // Bytes of a UTF-8 sequence split across two `Data` messages are
             // carried over rather than decoded into replacement characters —
             // the same fix already made for the ssh2 reader, and needed here
@@ -769,11 +822,25 @@ impl RusshExecConn {
                                     let _ = app_handle.emit(&event_name, chunk);
                                 }
                             }
-                            // Quiet on a clean close — matches the ssh2 reader's
-                            // `Ok(0) => break`, no error event for a shell exit.
-                            Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => {
+                            // The shell ended: quiet, no error for a clean `exit`.
+                            Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) => {
                                 if !pending.is_empty() {
                                     let _ = app_handle.emit(&event_name, String::from_utf8_lossy(&pending).into_owned());
+                                }
+                                break;
+                            }
+                            // The channel's message stream ended with no Eof or
+                            // Close first: the transport itself is gone (network
+                            // loss, keepalive timeout, the server dropping us).
+                            // The UI's reconnect banner is driven by this event.
+                            // Not reported when the session was closed on
+                            // purpose, which drops `input_rx`'s senders too.
+                            None => {
+                                if !pending.is_empty() {
+                                    let _ = app_handle.emit(&event_name, String::from_utf8_lossy(&pending).into_owned());
+                                }
+                                if !input_rx.is_closed() {
+                                    let _ = app_handle.emit(&error_event, "Connection lost".to_string());
                                 }
                                 break;
                             }
@@ -782,9 +849,119 @@ impl RusshExecConn {
                     }
                 }
             }
+            // Dropping a `Channel` does not close it on the server: without
+            // this, closing a split pane would leave its shell running until
+            // the whole connection ended.
+            let _ = channel.close().await;
         });
 
         Ok(RusshPtySession { input_tx })
+    }
+
+    /// Run `command` on a channel of its own and stream what it prints to the
+    /// `log-stream:<stream_id>` event until it ends or the returned handle is
+    /// dropped. The stream is one more channel on this connection, not a
+    /// connection of its own.
+    ///
+    /// `elevate` runs it under sudo. With a password (the argument, else this
+    /// connection's), the channel has no PTY — so the password written to
+    /// stdin is not echoed into the log — and `sudo -S` reads it; without one
+    /// it relies on passwordless sudo (`-n`), which never prompts, so a PTY is
+    /// fine and keeps `tail`/`journalctl` line-buffered.
+    ///
+    /// `on_end` runs once the reader stops for good, on every path (the
+    /// command ending, a lost connection, or the handle being dropped). The
+    /// UI is told with a final `__EOF__` payload unless it was the one to stop
+    /// the stream.
+    pub async fn open_log_stream(
+        &self,
+        app: AppHandle,
+        stream_id: String,
+        command: &str,
+        elevate: bool,
+        sudo_password: Option<&str>,
+        on_end: impl FnOnce() + Send + 'static,
+    ) -> Result<LogStream, String> {
+        let mut channel = self
+            .handle
+            .channel_open_session()
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let password = sudo_password.or(self.sudo_password.as_deref());
+        match (elevate, password) {
+            (true, Some(pw)) => {
+                let wrapped = format!("sudo -S -p '' -- sh -c {}", shell_escape(command));
+                channel.exec(true, wrapped.as_bytes()).await.map_err(|e| e.to_string())?;
+                channel
+                    .data_bytes(format!("{}
+", pw).into_bytes())
+                    .await
+                    .map_err(|e| e.to_string())?;
+                channel.eof().await.map_err(|e| e.to_string())?;
+            }
+            (true, None) => {
+                let wrapped = format!("sudo -n -- sh -c {}", shell_escape(command));
+                channel
+                    .request_pty(false, "xterm-256color", 200, 50, 0, 0, &[])
+                    .await
+                    .map_err(|e| e.to_string())?;
+                channel.exec(true, wrapped.as_bytes()).await.map_err(|e| e.to_string())?;
+            }
+            (false, _) => {
+                channel
+                    .request_pty(false, "xterm-256color", 200, 50, 0, 0, &[])
+                    .await
+                    .map_err(|e| e.to_string())?;
+                channel.exec(true, command.as_bytes()).await.map_err(|e| e.to_string())?;
+            }
+        }
+
+        let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
+        // The stream owns the connection for as long as it runs, so one dialed
+        // just for it (jump hosts included) lives exactly that long.
+        let connection = self.clone();
+        tokio::spawn(async move {
+            let _connection = connection;
+            let event_name = format!("log-stream:{}", stream_id);
+            let mut pending: Vec<u8> = Vec::new();
+            let mut stopped_by_caller = false;
+            loop {
+                tokio::select! {
+                    // Resolves (with Err) when the handle is dropped.
+                    _ = &mut stop_rx => {
+                        stopped_by_caller = true;
+                        break;
+                    }
+                    msg = channel.wait() => match msg {
+                        Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
+                            pending.extend_from_slice(&data);
+                            let complete = crate::ssh_client::utf8_complete_len(&pending);
+                            if complete > 0 {
+                                let chunk = String::from_utf8_lossy(&pending[..complete]).into_owned();
+                                pending.drain(..complete);
+                                let _ = app.emit(&event_name, chunk);
+                            }
+                        }
+                        Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => break,
+                        Some(_) => {}
+                    },
+                }
+            }
+            if !pending.is_empty() {
+                let _ = app.emit(&event_name, String::from_utf8_lossy(&pending).into_owned());
+            }
+            if !stopped_by_caller {
+                let _ = app.emit(&event_name, "__EOF__");
+            }
+            // Dropping a `Channel` does not close it on the server, and the
+            // command (`tail -f`, `journalctl -f`) would run on after the
+            // stream was stopped, so close it explicitly.
+            let _ = channel.close().await;
+            on_end();
+        });
+
+        Ok(LogStream { _stop: stop_tx })
     }
 
     /// Mirrors `SshExecConn::set_sudo_password` — called on the freshly
@@ -799,8 +976,16 @@ impl RusshExecConn {
     /// more channels on one connection. `russh_tunnel`'s functions are generic
     /// over `client::Handler`, so they take this exact type without needing
     /// to know anything about `ClientHandler` beyond its existing bound.
-    pub fn tunnel_handle(&self) -> (Arc<Handle<ClientHandler>>, RemoteForwards) {
-        (self.handle.clone(), self.remote_forwards.clone())
+    ///
+    /// The third value keeps this connection's jump hosts alive: a tunnel
+    /// holds `Arc<Handle>` clones, which keep the target session up, but the
+    /// jump sessions it is carried over belong to this value, not to the
+    /// handle. A tunnel that outlives the session that created it (closing a
+    /// session does not stop its tunnels) must own them too.
+    pub fn tunnel_handle(
+        &self,
+    ) -> (Arc<Handle<ClientHandler>>, RemoteForwards, Arc<dyn std::any::Any + Send + Sync>) {
+        (self.handle.clone(), self.remote_forwards.clone(), self._jumps.clone())
     }
 
     /// Whether this connection was dialed to `ip:port` as `user`. A tunnel
@@ -868,7 +1053,7 @@ impl RusshExecConn {
                 || low.contains("incorrect password")
                 || low.contains("sorry"))
         {
-            return Err(SshExecConn::SUDO_PASSWORD_INCORRECT.to_string());
+            return Err(SUDO_PASSWORD_INCORRECT.to_string());
         }
         Ok(out)
     }
@@ -882,7 +1067,7 @@ impl RusshExecConn {
         if let Some(pw) = &self.sudo_password {
             return self.exec_sudo_with_password(command, pw).await;
         }
-        Err(SshExecConn::SUDO_PASSWORD_REQUIRED.to_string())
+        Err(SUDO_PASSWORD_REQUIRED.to_string())
     }
 
     pub async fn exec_elevated(&self, command: &str) -> Result<CmdOutput, String> {
@@ -890,7 +1075,7 @@ impl RusshExecConn {
             return self.exec_command_full(command).await;
         }
         let plain = self.exec_command_full(command).await?;
-        if !SshExecConn::looks_like_permission_failure(&plain) {
+        if !looks_like_permission_failure(&plain) {
             return Ok(plain);
         }
         self.run_sudo(command).await
@@ -909,11 +1094,11 @@ impl RusshExecConn {
 
     /// One real round trip: write a byte to the persistent `cat` channel and
     /// time its echo. `None` (rather than an error) when the probe channel is
-    /// already in use — the TopBar treats that as "keep the last reading",
-    /// the same skip-if-busy behavior `get_connection_latency` already has
-    /// for the ssh2 path.
+    /// already in use, or when this connection was dialed without a probe
+    /// channel — the TopBar treats that as "keep the last reading".
     pub async fn latency(&self) -> Result<Option<u64>, String> {
-        let mut ping = match self.ping.try_lock() {
+        let Some(ping) = &self.ping else { return Ok(None) };
+        let mut ping = match ping.try_lock() {
             Ok(g) => g,
             Err(_) => return Ok(None),
         };
@@ -960,6 +1145,31 @@ mod tests {
     }
 
     #[test]
+    fn proxy_jump_is_read_back_to_front_into_dial_order() {
+        // The LAST entry of the string is dialed first, from this machine.
+        let hops = parse_proxy_jump("alice@inner.lan:2201,bob@bastion.example:2222");
+        let dial_order: Vec<_> = hops.iter().map(|h| (h.user.as_str(), h.host.as_str(), h.port)).collect();
+        assert_eq!(
+            dial_order,
+            [("bob", "bastion.example", 2222), ("alice", "inner.lan", 2201)]
+        );
+        // Jump hops authenticate by agent or keyboard-interactive only.
+        assert!(hops.iter().all(|h| h.password.is_none() && h.private_key.is_none()));
+    }
+
+    #[test]
+    fn proxy_jump_defaults_user_and_port() {
+        let hops = parse_proxy_jump("bastion.example");
+        assert_eq!(hops.len(), 1);
+        assert_eq!((hops[0].user.as_str(), hops[0].host.as_str(), hops[0].port), ("root", "bastion.example", 22));
+        // An unparseable port is 22, as on the ssh2 path.
+        assert_eq!(parse_proxy_jump("u@h:notaport")[0].port, 22);
+        // Blank entries and surrounding whitespace do not become hops.
+        assert!(parse_proxy_jump("").is_empty());
+        assert_eq!(parse_proxy_jump(" a@b , ,c@d ").len(), 2);
+    }
+
+    #[test]
     fn hop_errors_name_the_hop_only_in_a_chain() {
         let hop = HopSpec {
             host: "10.0.0.5",
@@ -995,3 +1205,7 @@ mod tests {
 #[cfg(test)]
 #[path = "russh_client_live_test.rs"]
 mod live_test;
+
+#[cfg(test)]
+#[path = "russh_client_features_live_test.rs"]
+mod features_live_test;

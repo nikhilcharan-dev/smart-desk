@@ -7,11 +7,10 @@ edition = "2021"
 tauri = { version = "2.11.6", features = ["unstable"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-ssh2 = "0.9"
-# russh migration (in progress, see docs/superpowers/plans/2026-09-26-russh-migration.md):
-# aws-lc-rs is the default crypto backend and is already compiled into this
-# tree via aws-sdk-bedrockruntime -> aws-config -> rustls, so it adds no new
-# native-toolchain requirement on the Windows build.
+# SSH: see docs/superpowers/plans/2026-09-26-russh-migration.md. aws-lc-rs is
+# russh's default crypto backend and is already compiled into this tree via
+# aws-sdk-bedrockruntime -> aws-config -> rustls, so it adds no native-toolchain
+# requirement on the Windows build.
 russh = "0.63"
 russh-sftp = "3.0"
 tokio = { version = "1", features = ["full"] }
@@ -33,7 +32,13 @@ onetun = { version = "=0.3.10", default-features = false }
 ipnet = "2"
 aes-gcm = "0.10"
 rand = "0.8"
-socket2 = "0.5"
+
+# Only the `#[ignore]`d live tests use these (src/russh_client_features_live_test.rs):
+# `futures` to feed russh's in-process ssh-agent a stream of pipe connections,
+# `sha2` to compare transferred files byte for byte. Both are already in the tree.
+[dev-dependencies]
+futures = "0.3"
+sha2 = "0.10"
 
 [build-dependencies]
 tauri-build = { version = "2.6.3", features = [] }
