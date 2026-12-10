@@ -6,6 +6,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { MAIN_SESSION_ID } from "../../utils/terminal";
 import logo from "../../assets/logo-32.png";
 import ImportWizard from "../../components/Onboarding/ImportWizard";
+import GatewayEditor from "./GatewayEditor";
 import Modal from "../../components/Common/Modal";
 import WindowControls from "../../components/Common/WindowControls";
 import { Download, Plus, Server, Pencil, Trash2, Key, Lock, ShieldCheck, Waypoints, Globe, User, Hash, Tag, LayoutList, LayoutGrid, Monitor, Laptop, ChevronRight, Shield } from "lucide-react";
@@ -149,6 +150,8 @@ export default function ConnectionHub({ isEntering, setConnected, setUser: setGl
     const [wizardMode, setWizardMode] = useState("import"); // import | gateway
     const [preSelectedPath, setPreSelectedPath] = useState(null);
     const [wgStatus, setWgStatus] = useState(null); // live WireGuard gateway status from the backend
+    const [editingGateway, setEditingGateway] = useState(null); // the saved gateway profile being edited
+    const [confirmRemoveId, setConfirmRemoveId] = useState(null); // gateway awaiting "Remove?" confirmation
 
     const [formData, setFormData] = useState({
         id: "",
@@ -212,6 +215,23 @@ export default function ConnectionHub({ isEntering, setConnected, setUser: setGl
             loadTunnels();
         } catch (err) {
             setError(String(err));
+        }
+    };
+
+    // A running gateway is stopped first (the same stop as its Stop button), so
+    // removing it never leaves a tunnel up with no profile left to stop it from.
+    const handleRemoveGateway = async (gateway, isActive) => {
+        setError("");
+        try {
+            if (isActive) await invoke("stop_all_tunnels");
+            await invoke("delete_profile", { id: gateway.id });
+        } catch (err) {
+            setError(`Failed to remove ${gateway.name}: ${err}`);
+        } finally {
+            setConfirmRemoveId(null);
+            loadProfiles();
+            loadTunnels();
+            loadWgStatus();
         }
     };
 
@@ -608,7 +628,7 @@ export default function ConnectionHub({ isEntering, setConnected, setUser: setGl
                         Profiles
                     </button>
                     <button className={`tab-btn ${activeTab === "gateways" && !isEditing ? "active" : ""}`}
-                        onClick={() => { setActiveTab("gateways"); setIsEditing(false); setError(""); }}>
+                        onClick={() => { setActiveTab("gateways"); setIsEditing(false); setEditingGateway(null); setConfirmRemoveId(null); setError(""); }}>
                         <Waypoints size={14} />
                         Gateways
                     </button>
@@ -731,7 +751,24 @@ export default function ConnectionHub({ isEntering, setConnected, setUser: setGl
                 })()}
 
                 {/* GATEWAYS */}
-                {activeTab === "gateways" && !isEditing && (
+                {activeTab === "gateways" && !isEditing && editingGateway && (() => {
+                    const g = editingGateway;
+                    const wgLive = g.wg_config && (wgStatus?.profileId === g.id || (wgStatus?.endpoint && wgStatus.endpoint === g.wg_config.endpoint)) ? wgStatus : null;
+                    const running = g.wg_config
+                        ? !!wgLive && wgLive.status !== "stopped" && wgLive.status !== "error"
+                        : tunnels.some(t => t.id.includes(g.ip) || t.id.includes(g.id));
+                    return (
+                        <GatewayEditor
+                            key={g.id}
+                            gateway={g}
+                            isActive={running}
+                            onSaved={() => { setEditingGateway(null); loadProfiles(); }}
+                            onCancel={() => setEditingGateway(null)}
+                        />
+                    );
+                })()}
+
+                {activeTab === "gateways" && !isEditing && !editingGateway && (
                     <div className="gateways-view">
                         <div className="gateways-header">
                             <h3>Pre-connection Tunnels</h3>
@@ -773,26 +810,46 @@ export default function ConnectionHub({ isEntering, setConnected, setUser: setGl
                                                         {wgLive?.message ? ` — ${wgLive.message}` : ""}
                                                     </div>
                                                 </div>
-                                                {isActive ? (
-                                                    <button className="gateway-stop-btn" onClick={async () => {
-                                                        try {
-                                                            await invoke("stop_all_tunnels");
-                                                            loadTunnels();
-                                                            loadWgStatus();
-                                                        } catch (err) {
-                                                            setError("Failed to stop gateway: " + err);
-                                                        }
-                                                    }}>Stop</button>
+                                                {confirmRemoveId === p.id ? (
+                                                    <div className="gateway-actions" key="confirm">
+                                                        <span className="gateway-confirm-text">
+                                                            {isActive ? "Stop and remove?" : "Remove?"}
+                                                        </span>
+                                                        <button className="gateway-stop-btn" onClick={() => handleRemoveGateway(p, isActive)}>Remove</button>
+                                                        <button className="gateway-cancel-btn" onClick={() => setConfirmRemoveId(null)}>Cancel</button>
+                                                    </div>
                                                 ) : (
-                                                    <button className="gateway-start-btn" onClick={async () => {
-                                                        try {
-                                                            await invoke("start_gateway_from_profile", { profileId: p.id });
-                                                            loadTunnels();
-                                                            loadWgStatus();
-                                                        } catch (err) {
-                                                            setError("Failed to start gateway: " + err);
-                                                        }
-                                                    }}>Start</button>
+                                                    <div className="gateway-actions" key="actions">
+                                                        <button className="icon-btn" title="Edit gateway" aria-label={`Edit ${p.name}`}
+                                                            onClick={() => { setError(""); setEditingGateway(p); }}>
+                                                            <Pencil size={13} />
+                                                        </button>
+                                                        <button className="icon-btn danger" title="Remove gateway" aria-label={`Remove ${p.name}`}
+                                                            onClick={() => setConfirmRemoveId(p.id)}>
+                                                            <Trash2 size={13} />
+                                                        </button>
+                                                        {isActive ? (
+                                                            <button className="gateway-stop-btn" onClick={async () => {
+                                                                try {
+                                                                    await invoke("stop_all_tunnels");
+                                                                    loadTunnels();
+                                                                    loadWgStatus();
+                                                                } catch (err) {
+                                                                    setError("Failed to stop gateway: " + err);
+                                                                }
+                                                            }}>Stop</button>
+                                                        ) : (
+                                                            <button className="gateway-start-btn" onClick={async () => {
+                                                                try {
+                                                                    await invoke("start_gateway_from_profile", { profileId: p.id });
+                                                                    loadTunnels();
+                                                                    loadWgStatus();
+                                                                } catch (err) {
+                                                                    setError("Failed to start gateway: " + err);
+                                                                }
+                                                            }}>Start</button>
+                                                        )}
+                                                    </div>
                                                 )}
                                             </div>
                                         );
@@ -817,6 +874,8 @@ export default function ConnectionHub({ isEntering, setConnected, setUser: setGl
                                 </>
                             )}
                         </div>
+
+                        {error && <div className="error-text">{error}</div>}
 
                         <div className="gateways-actions">
                             <button className="primary-btn" onClick={handleImportGateway}>
