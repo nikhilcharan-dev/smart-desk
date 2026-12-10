@@ -546,7 +546,11 @@ impl RusshExecConn {
             strict(out).map(|_| ())
         }
         .await;
-        let _ = self.exec_command_full(&format!("rm -f -- {}", shell_escape(&staged))).await;
+        // Bounded: on a connection already stuck (data that will not get
+        // through blocks everything sent after it) this would otherwise hang,
+        // and the save with it, instead of reporting why it failed.
+        let rm = format!("rm -f -- {}", shell_escape(&staged));
+        let _ = tokio::time::timeout(Duration::from_secs(10), self.exec_command_full(&rm)).await;
         result
     }
 

@@ -268,7 +268,7 @@ export default function GatewayEditor({ gateway, isActive, onSaved, onCancel }) 
                                 <input
                                     value={wgForm.mtu}
                                     onChange={(e) => setWg("mtu", e.target.value.replace(/\D/g, ""))}
-                                    placeholder="1420"
+                                    placeholder="1280"
                                     className="port-field"
                                 />
                             </Field>
