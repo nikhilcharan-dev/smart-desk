@@ -360,11 +360,11 @@ export default function DownloadPage() {
               <p style={{ color: "var(--text-2)", marginBottom: "0.5rem", fontSize: "0.9rem" }}>Requires Windows 10 / 11 (x64)</p>
 
               <div className="mono" style={{ fontSize: "0.75rem", color: "var(--violet-2)", marginBottom: "2.5rem", padding: "0.5rem 0.85rem", background: "var(--violet-sub)", borderRadius: 8, display: "inline-block", alignSelf: "flex-start" }}>
-                v2.1.0
+                v2.2.0
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", marginBottom: "3rem" }}>
-                {["Native Windows desktop app", "AES-256 encrypted credential vault", "One-click installer (~82 MB)", "No account required"].map((t, i) => (
+                {["Native Windows desktop app", "AES-256 encrypted credential vault", "One-click installer (~11 MB)", "No account required"].map((t, i) => (
                   <div key={i} style={{ display: "flex", alignItems: "center", gap: "0.6rem", fontSize: "0.875rem", color: "var(--text-2)" }}>
                     <CheckCircle size={14} style={{ color: "var(--emerald)", flexShrink: 0 }} />
                     {t}
@@ -374,7 +374,7 @@ export default function DownloadPage() {
 
               <div style={{ background: "rgba(255,255,255,0.025)", borderRadius: 12, padding: "1rem 1.25rem", border: "1px solid var(--b0)", display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.75rem" }}>
                 <span style={{ fontSize: "0.82rem", color: "var(--text-3)" }}>
-                  Size: <b style={{ color: "var(--text-2)" }}>~82 MB</b>
+                  Size: <b style={{ color: "var(--text-2)" }}>~11 MB</b>
                 </span>
                 <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", color: "var(--cyan-2)", fontSize: "0.72rem", fontWeight: 700, letterSpacing: "0.08em" }}>
                   <ShieldCheck size={14} /> SIGNED BUILD
