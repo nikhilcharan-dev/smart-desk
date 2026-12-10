@@ -8,6 +8,10 @@ import { LayoutDashboard, FolderOpen, Terminal as TerminalIcon, Monitor, LogOut,
 
 import "./App.css";
 import { MAIN_SESSION_ID, fitAndResize } from "./utils/terminal";
+import {
+    VAULT_SHORTCUT, isVaultShortcut, isSplitTerminalShortcut, isCloseSplitShortcut, isAppShortcut,
+    focusedTerminalSession, acceptTerminalPastes,
+} from "./utils/shortcuts";
 import ConnectionHub from "./pages/login/Login.jsx";
 import FileExplorerLayout from "./components/FileExplorer/FileExplorerLayout";
 import Dashboard from "./components/Dashboard/Dashboard";
@@ -223,6 +227,16 @@ export default function App() {
     const [isConnecting, setIsConnecting] = useState(false);
     const [cmdOpen, setCmdOpen] = useState(false);
     const [quickVaultOpen, setQuickVaultOpen] = useState(false);
+    // The terminal a secret picked in the Quick Vault is pasted into: the one
+    // that had focus when the vault opened, or the one whose Vault button
+    // opened it. Null (opened from anywhere else) means copy only.
+    const [vaultPasteTarget, setVaultPasteTarget] = useState(null);
+    const quickVaultOpenRef = useRef(false);
+    quickVaultOpenRef.current = quickVaultOpen;
+    const openQuickVault = useCallback((target) => {
+        setVaultPasteTarget(target ?? focusedTerminalSession());
+        setQuickVaultOpen(true);
+    }, []);
 
     // Sidebar customization — persisted to localStorage
     // Merges any newly added DEFAULT_SIDEBAR_ITEMS so existing users see new features
@@ -260,35 +274,44 @@ export default function App() {
     const [termSplitRatio, setTermSplitRatio] = useState(50); // % for first pane when 2 panes
     const activeTermPaneIdRef = useRef(activeTermPaneId);
     activeTermPaneIdRef.current = activeTermPaneId;
+    const terminalPanesRef = useRef(terminalPanes);
+    terminalPanesRef.current = terminalPanes;
 
     const termSplitResizerDragging = useRef(false);
     const termMultiPanesRef = useRef(null);
     const openSplitTerminalRef = useRef(null);
     const closeSplitTerminalRef = useRef(null);
 
-    // Global listeners: Command Palette (Ctrl+K), Quick Vault (Alt+V), Split Terminal (Alt+T / Alt+W)
+    // Global listeners: Command Palette (Ctrl+K), Quick Vault (Ctrl+Shift+S),
+    // Split Terminal (Alt+T / Alt+W). The only place these act: terminals just
+    // swallow them (see utils/shortcuts.js).
     useEffect(() => {
         const handleKeyDown = (e) => {
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
                 e.preventDefault();
                 setCmdOpen(prev => !prev);
             }
-            if (e.altKey && e.key.toLowerCase() === 'v') {
+            if (isVaultShortcut(e)) {
                 e.preventDefault();
-                setQuickVaultOpen(prev => !prev);
+                if (quickVaultOpenRef.current) setQuickVaultOpen(false);
+                else openQuickVault();
             }
-            if (e.altKey && e.key.toLowerCase() === 't') {
+            if (isSplitTerminalShortcut(e)) {
                 e.preventDefault();
                 openSplitTerminalRef.current?.();
             }
-            if (e.altKey && e.key.toLowerCase() === 'w') {
+            if (isCloseSplitShortcut(e)) {
                 e.preventDefault();
-                if (activeTermPaneIdRef.current && activeTermPaneIdRef.current !== MAIN_SESSION_ID) {
-                    closeSplitTerminalRef.current?.(activeTermPaneIdRef.current);
+                // The terminal being typed in, else the pane last clicked; only
+                // ever a split pane of this drawer, never the primary or a
+                // TermHub session.
+                const pane = focusedTerminalSession() ?? activeTermPaneIdRef.current;
+                if (pane !== MAIN_SESSION_ID && terminalPanesRef.current.some(p => p.id === pane)) {
+                    closeSplitTerminalRef.current?.(pane);
                 }
             }
         };
-        const handleOpenVaultEvent = () => setQuickVaultOpen(true);
+        const handleOpenVaultEvent = (e) => openQuickVault(e.detail?.sessionId);
         const handleOpenSplitEvent = () => openSplitTerminalRef.current?.();
         window.addEventListener('keydown', handleKeyDown);
         window.addEventListener('open-quick-vault', handleOpenVaultEvent);
@@ -298,7 +321,7 @@ export default function App() {
             window.removeEventListener('open-quick-vault', handleOpenVaultEvent);
             window.removeEventListener('open-split-terminal', handleOpenSplitEvent);
         };
-    }, []);
+    }, [openQuickVault]);
 
     // XTerm Refs for Bottom Manual Drawer
     const terminalRef = useRef(null);
@@ -389,19 +412,9 @@ export default function App() {
         term.attachCustomKeyEventHandler((e) => {
             if (e.type !== 'keydown') return true;
 
-            // Alt+V → Open Quick Secrets Vault directly from terminal
-            if (e.altKey && e.key.toLowerCase() === 'v') {
-                e.preventDefault();
-                setQuickVaultOpen(prev => !prev);
-                return false;
-            }
-
-            // Alt+T → Open split terminal directly from terminal
-            if (e.altKey && e.key.toLowerCase() === 't') {
-                e.preventDefault();
-                openSplitTerminalRef.current?.();
-                return false;
-            }
+            // Vault / split shortcuts: keep them from the shell and let the
+            // window listener act on them, once.
+            if (isAppShortcut(e)) return false;
 
             const ctrl = e.ctrlKey || e.metaKey;
             if (!ctrl) return true;
@@ -467,10 +480,13 @@ export default function App() {
             xtermRef.current?.write(e.payload);
         }).then(fn => { if (cancelled) fn(); else unlisten = fn; });
 
+        const stopPastes = acceptTerminalPastes(term, MAIN_SESSION_ID);
+
         return () => {
             window.removeEventListener("resize", handleResize);
             window.removeEventListener("focus", handleResize);
             resizeObserver.disconnect();
+            stopPastes();
             cancelled = true;
             if (unlisten) unlisten();
             term.dispose();
@@ -861,7 +877,7 @@ export default function App() {
                 user={user}
                 profileName={profileName}
                 sessionId={ip ? MAIN_SESSION_ID : null}
-                onOpenVault={() => setQuickVaultOpen(true)}
+                onOpenVault={() => openQuickVault()}
                 onOpenCmd={() => setCmdOpen(true)}
                 onOpenSettings={() => setActiveView("settings")}
                 isSettingsActive={activeView === "settings"}
@@ -1144,7 +1160,7 @@ export default function App() {
                             </button>
 
                             <button
-                                title="Secrets Vault (Alt+V) — Copy credentials & paste"
+                                title={`Secrets Vault (${VAULT_SHORTCUT}) — copy a credential and paste it into this terminal`}
                                 style={{
                                     background: 'rgba(79, 124, 255, 0.15)',
                                     border: '1px solid rgba(79, 124, 255, 0.3)',
@@ -1157,7 +1173,7 @@ export default function App() {
                                     gap: '4px',
                                     fontSize: '11px',
                                 }}
-                                onClick={(e) => { e.stopPropagation(); setQuickVaultOpen(true); }}
+                                onClick={(e) => { e.stopPropagation(); openQuickVault(activeTermPaneIdRef.current || MAIN_SESSION_ID); }}
                             >
                                 <KeyRound size={12} style={{ color: '#4f7cff' }} />
                                 <span>Vault</span>
@@ -1270,7 +1286,7 @@ export default function App() {
                                     </div>
                                 </div>
                             )}
-                            <div className="terminal-container" ref={terminalRef} style={{ flex: 1, minHeight: 0, height: "100%", width: "100%" }}></div>
+                            <div className="terminal-container" ref={terminalRef} data-terminal-session={MAIN_SESSION_ID} style={{ flex: 1, minHeight: 0, height: "100%", width: "100%" }}></div>
                         </div>
 
                         {terminalPanes.length > 1 && (
@@ -1291,7 +1307,6 @@ export default function App() {
                                 style={{ flex: terminalPanes.length === 2 ? `${100 - termSplitRatio} 1 0` : "1 1 0" }}
                                 onFocus={() => setActiveTermPaneId(pane.id)}
                                 onClose={() => closeSplitTerminal(pane.id)}
-                                onOpenVault={() => setQuickVaultOpen(true)}
                                 onOpenCloudBrowser={handleLocalLinkClickRef.current}
                             />
                         ))}
@@ -1321,7 +1336,7 @@ export default function App() {
                 onAction={(action, value) => {
                     if (action === 'setView') setActiveView(value);
                     if (action === 'disconnect') disconnect();
-                    if (action === 'openQuickVault') setQuickVaultOpen(true);
+                    if (action === 'openQuickVault') openQuickVault();
                     if (action === 'openSplitTerminal') openSplitTerminal();
                 }}
             />
@@ -1329,6 +1344,7 @@ export default function App() {
             <QuickVaultModal
                 isOpen={quickVaultOpen}
                 onClose={() => setQuickVaultOpen(false)}
+                pasteTarget={vaultPasteTarget}
                 onOpenFullVault={() => {
                     setQuickVaultOpen(false);
                     setActiveView("vault");

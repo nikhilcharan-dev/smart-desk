@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { X, Terminal as TerminalIcon } from "lucide-react";
 import { fitAndResize } from "../../utils/terminal";
+import { isAppShortcut, acceptTerminalPastes } from "../../utils/shortcuts";
 import "@xterm/xterm/css/xterm.css";
 import "./TerminalSplitPane.css";
 
@@ -18,7 +19,6 @@ export default function TerminalSplitPane({
     theme,
     onFocus,
     onClose,
-    onOpenVault,
     onOpenCloudBrowser,
     style = {},
 }) {
@@ -26,14 +26,10 @@ export default function TerminalSplitPane({
     const xtermRef = useRef(null);
     const fitAddonRef = useRef(null);
 
-    const onCloseRef = useRef(onClose);
-    const onOpenVaultRef = useRef(onOpenVault);
     const onOpenCloudBrowserRef = useRef(onOpenCloudBrowser);
     const initialThemeRef = useRef(theme);
 
     useEffect(() => {
-        onCloseRef.current = onClose;
-        onOpenVaultRef.current = onOpenVault;
         onOpenCloudBrowserRef.current = onOpenCloudBrowser;
     });
 
@@ -108,30 +104,12 @@ export default function TerminalSplitPane({
             },
         });
 
-        // Key handler for copy/paste & Alt+V Quick Vault
+        // Key handler for copy/paste. Vault and split shortcuts are kept from
+        // the shell and left to App's window listener, which acts on them once.
         term.attachCustomKeyEventHandler((e) => {
             if (e.type !== "keydown") return true;
 
-            // Alt+V -> Open Quick Secrets Vault
-            if (e.altKey && e.key.toLowerCase() === "v") {
-                e.preventDefault();
-                if (onOpenVaultRef.current) onOpenVaultRef.current();
-                return false;
-            }
-
-            // Alt+T -> Open another split terminal
-            if (e.altKey && e.key.toLowerCase() === "t") {
-                e.preventDefault();
-                window.dispatchEvent(new CustomEvent("open-split-terminal"));
-                return false;
-            }
-
-            // Alt+W -> Close this split terminal (if not primary)
-            if (e.altKey && e.key.toLowerCase() === "w" && !isPrimary && onCloseRef.current) {
-                e.preventDefault();
-                onCloseRef.current();
-                return false;
-            }
+            if (isAppShortcut(e)) return false;
 
             const ctrl = e.ctrlKey || e.metaKey;
             if (!ctrl) return true;
@@ -176,8 +154,10 @@ export default function TerminalSplitPane({
         });
 
         xtermRef.current = term;
+        const stopPastes = acceptTerminalPastes(term, sessionId);
 
         return () => {
+            stopPastes();
             window.removeEventListener("resize", handleResize);
             window.removeEventListener("focus", handleResize);
             resizeObserver.disconnect();
@@ -199,6 +179,7 @@ export default function TerminalSplitPane({
     return (
         <div
             className={`term-split-pane ${isActive ? "active" : ""}`}
+            data-terminal-session={sessionId}
             style={style}
             onClick={onFocus}
         >

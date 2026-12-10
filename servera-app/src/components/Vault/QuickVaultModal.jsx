@@ -4,6 +4,7 @@ import {
     Search, Copy, Check, Eye, EyeOff, KeyRound, Key, Shield,
     Database, Server, Tag, Sparkles, X, Plus, Terminal
 } from 'lucide-react';
+import { VAULT_SHORTCUT, pasteIntoTerminal } from '../../utils/shortcuts';
 import './QuickVaultModal.css';
 
 const CATEGORY_META = {
@@ -17,7 +18,11 @@ const CATEGORY_META = {
     'note': { label: 'Notes', icon: Tag, color: '#abb2bf' },
 };
 
-export default function QuickVaultModal({ isOpen, onClose, onOpenFullVault }) {
+/**
+ * `pasteTarget` is the terminal session a picked secret is also pasted into
+ * (the one the vault was opened from); without one, picking only copies.
+ */
+export default function QuickVaultModal({ isOpen, onClose, onOpenFullVault, pasteTarget = null }) {
     const [items, setItems] = useState([]);
     const [loading, setLoading] = useState(false);
     const [query, setQuery] = useState('');
@@ -90,16 +95,25 @@ export default function QuickVaultModal({ isOpen, onClose, onOpenFullVault }) {
 
     const handleCopy = async (item, e) => {
         if (e) e.stopPropagation();
+        let copied = true;
         try {
             await navigator.clipboard.writeText(item.secret);
-            setCopiedId(item.id);
-            invoke('vault_touch_item', { id: item.id }).catch(() => {});
-            setTimeout(() => {
-                onClose();
-            }, 350);
         } catch (err) {
+            copied = false;
             console.error('Clipboard copy failed:', err);
         }
+        if (pasteTarget) {
+            // Without the trailing newline, so it is typed but not submitted:
+            // the user presses Enter (a password prompt, a command line).
+            pasteIntoTerminal(pasteTarget, item.secret.replace(/[\r\n]+$/, ''));
+        } else if (!copied) {
+            return;
+        }
+        setCopiedId(item.id);
+        invoke('vault_touch_item', { id: item.id }).catch(() => {});
+        setTimeout(() => {
+            onClose();
+        }, 350);
     };
 
     const toggleReveal = (id, e) => {
@@ -142,14 +156,16 @@ export default function QuickVaultModal({ isOpen, onClose, onOpenFullVault }) {
                         ref={inputRef}
                         type="text"
                         className="qv-input"
-                        placeholder="Search secrets by name, user, host, or tag... (Press Enter to Copy)"
+                        placeholder={pasteTarget
+                            ? 'Search secrets by name, user, host, or tag... (Enter to Paste)'
+                            : 'Search secrets by name, user, host, or tag... (Press Enter to Copy)'}
                         value={query}
                         onChange={e => {
                             setQuery(e.target.value);
                             setActiveIndex(0);
                         }}
                     />
-                    <div className="qv-badge-hint">Alt+V</div>
+                    <div className="qv-badge-hint">{VAULT_SHORTCUT}</div>
                     <button className="qv-close-btn" onClick={onClose} title="Close (Esc)">
                         <X size={16} />
                     </button>
@@ -256,17 +272,17 @@ export default function QuickVaultModal({ isOpen, onClose, onOpenFullVault }) {
                                         <button
                                             className={`qv-action-btn qv-copy-btn ${isCopied ? 'success' : ''}`}
                                             onClick={(e) => handleCopy(item, e)}
-                                            title="Click to copy secret"
+                                            title={pasteTarget ? 'Copy the secret and paste it into the terminal' : 'Copy the secret'}
                                         >
                                             {isCopied ? (
                                                 <>
                                                     <Check size={15} />
-                                                    <span className="qv-copy-label">Copied!</span>
+                                                    <span className="qv-copy-label">{pasteTarget ? 'Pasted' : 'Copied!'}</span>
                                                 </>
                                             ) : (
                                                 <>
                                                     <Copy size={15} />
-                                                    <span className="qv-copy-label">Copy</span>
+                                                    <span className="qv-copy-label">{pasteTarget ? 'Paste' : 'Copy'}</span>
                                                 </>
                                             )}
                                         </button>
@@ -281,7 +297,7 @@ export default function QuickVaultModal({ isOpen, onClose, onOpenFullVault }) {
                 <div className="qv-footer">
                     <div className="qv-footer-hints">
                         <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
-                        <span><kbd>↵</kbd> Copy & Close</span>
+                        <span><kbd>↵</kbd> {pasteTarget ? 'Copy & paste into terminal' : 'Copy & Close'}</span>
                         <span><kbd>Esc</kbd> Close</span>
                     </div>
                     {onOpenFullVault && (
