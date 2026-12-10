@@ -8,7 +8,7 @@
 //!
 //!   cargo test live_rig -- --ignored --nocapture --test-threads=1
 //!
-//! `LIVE_ONLY=sftp,sudo,saves,stall,log,panes,tunnels,commands,key,agent,mfa,loss` limits
+//! `LIVE_ONLY=sftp,sudo,saves,stall,log,panes,tunnels,commands,key,agent,mfa,loss,wg` limits
 //! the second half to those sections (this half always runs). The feature
 //! half also needs `servera-russh-mfa` on 12224 (see its header).
 //!

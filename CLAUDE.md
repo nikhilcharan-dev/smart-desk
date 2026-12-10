@@ -112,7 +112,8 @@ connection, so nothing queues behind a lock. Things that follow from that and ar
   `russh_tunnel`, `ssh_client` and `wireguard`). `cargo test --lib` fails: the crate is a
   binary, so the tests live in the `--bin servera` target. One more test, `live_rig`, is
   `#[ignore]`d: it needs three disposable Docker SSH containers (setup in the headers of
-  `src/russh_client_live_test.rs` and `src/russh_client_features_live_test.rs`) and is run with
+  `src/russh_client_live_test.rs` and `src/russh_client_features_live_test.rs`; `LIVE_ONLY=wg`
+  also needs the WireGuard gateway container described there) and is run with
   `cargo test live_rig -- --ignored --nocapture --test-threads=1`. Never point it at a real host. Neither npm project (`servera-app` frontend, `servera-web`)
   has a JS test framework configured — no vitest/jest/playwright in either `package.json`.
 
