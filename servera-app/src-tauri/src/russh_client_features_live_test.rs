@@ -248,7 +248,7 @@ impl Drop for Cleanup {
             TEST,
             None,
             &format!(
-                "rm -rf '{}' /opt/servera-live /opt/servera-live-w /tmp/servera_upload_* /tmp/servera_sudo_* /tmp/servera_dl_*; sed -i '/# servera-livetest/d' /etc/sudoers; : > /config/.ssh/authorized_keys",
+                "rm -rf '{}' /opt/servera-live /opt/servera-live-w /tmp/servera_upload_* /tmp/servera_sudo_* /tmp/servera_dl_* /tmp/servera-save-* /tmp/servera-watch*; sed -i '/# servera-livetest/d' /etc/sudoers; : > /config/.ssh/authorized_keys",
                 self.work
             ),
         );
@@ -293,6 +293,9 @@ pub(super) async fn scenarios(app: AppHandle) {
     }
     if want("sudo") {
         Box::pin(sudo_fallbacks(&app, &local)).await;
+    }
+    if want("saves") {
+        Box::pin(editor_saves(&app, &work)).await;
     }
     if want("log") {
         Box::pin(log_streams(&app, &work)).await;
@@ -538,6 +541,121 @@ async fn sudo_fallbacks(app: &AppHandle, local: &Path) {
     assert_eq!(sh(TEST, None, &format!("stat -c %U:%G {remote_up}")), "testuser:users");
     assert_eq!(ok("auto", conn.exec_command_auto("cat /opt/servera-live/secret.txt")).await.trim(), "top-secret");
     println!("[sudo] upgrade_access(own) chowned to the login user, not root; exec_command_auto escalated");
+}
+
+// ── The editor's save ─────────────────────────────────────────────────────────
+
+/// `sftp_write` is the editor's save. It must never leave a file shorter than
+/// either its old or its new contents, and it must change only the contents.
+async fn editor_saves(app: &AppHandle, work: &str) {
+    let conn = login(app, "live-save").await;
+    let dir = format!("{work}/saves");
+    ok("saves dir", conn.sftp_create_dir(&dir)).await;
+    ok("saves subdir", conn.sftp_create_dir(&format!("{dir}/sub"))).await;
+    let attrs = |path: &str| sh(TEST, None, &format!("stat -c '%i %a %h %U:%G' '{path}'"));
+
+    // The connection drops mid-save. A watcher inside the container (so it
+    // reacts in milliseconds, not a docker round trip) waits for the save to
+    // start (a staging file appears, or the target itself changes size),
+    // kills every sshd session process (this connection's is the only one
+    // left, and this sshd serves SFTP in-process, so the whole connection
+    // goes, as it would on a network drop), then records the staging file's
+    // mode. By pid, not by open file: root here has no CAP_SYS_PTRACE and
+    // sshd makes its sessions non-dumpable, so their /proc fds are unreadable.
+    let victim = format!("{dir}/victim.bin");
+    let original: Vec<u8> = (0..=255u8).cycle().take(1024 * 1024).collect();
+    ok("seed victim", conn.sftp_write(&victim, &original)).await;
+    let want_sha = sh(TEST, None, &format!("sha256sum '{victim}' | cut -d' ' -f1"));
+    sh_stdin(
+        TEST,
+        "cat > /tmp/servera-watcher.sh",
+        &format!(
+            "rm -f /tmp/servera-watch\n\
+             touch /tmp/servera-watch-ready\n\
+             while [ \"$(stat -c %s '{victim}')\" = {size} ] && ! ls /tmp/servera-save-* >/dev/null 2>&1; do :; done\n\
+             pids=$(ps -eo pid,args | awk '/sshd/ && !/listener/ && !/awk/ {{ print $1 }}')\n\
+             kill -KILL $pids\n\
+             stat -c %a /tmp/servera-save-* > /tmp/servera-watch 2>/dev/null\n\
+             echo \"killed $pids\" >> /tmp/servera-watch\n",
+            size = original.len()
+        ),
+    );
+    sh(TEST, None, "rm -f /tmp/servera-watch-ready");
+    let (started, out) = docker(&["exec", "-d", TEST, "timeout", "60", "sh", "/tmp/servera-watcher.sh"]);
+    assert!(started, "start the watcher: {out}");
+    eventually("the watcher is running", 10, || sh_status(TEST, None, "test -e /tmp/servera-watch-ready").0).await;
+    let new_contents = vec![b'n'; 128 * 1024 * 1024];
+    let t = Instant::now();
+    let result = bounded("save cut off mid-transfer", conn.sftp_write(&victim, &new_contents)).await;
+    let took = t.elapsed();
+    drop(conn);
+    let seen = sh(TEST, None, "cat /tmp/servera-watch");
+    println!("[save] connection killed mid-save -> {result:?} after {took:?}; watcher saw {seen:?}");
+    assert!(result.is_err(), "the save must have been cut off");
+    assert!(seen.lines().any(|l| l.len() > "killed ".len() && l.starts_with("killed ")), "the watcher must have fired: {seen:?}");
+    let (size_after, sha_after) = (
+        sh(TEST, None, &format!("stat -c %s '{victim}'")),
+        sh(TEST, None, &format!("sha256sum '{victim}' | cut -d' ' -f1")),
+    );
+    assert!(
+        sha_after == want_sha,
+        "an interrupted save must leave the old contents in full: the file is now {size_after} bytes, was {}",
+        original.len()
+    );
+    assert_eq!(seen.lines().next(), Some("600"), "the staging file must be private");
+    // The connection that would have removed the staging file is gone.
+    let stranded = sh(TEST, None, "ls /tmp | grep -c '^servera-save-' || true");
+    sh(TEST, None, "rm -f /tmp/servera-save-*");
+    let conn = login(app, "live-save-again").await;
+    ok("save after the failure", conn.sftp_write(&victim, b"recovered")).await;
+    assert_eq!(sh(TEST, None, &format!("cat '{victim}'")), "recovered");
+    assert_eq!(sh(TEST, None, "ls /tmp | grep -c '^servera-save-' || true"), "0", "staging file left behind");
+    println!(
+        "[save] connection killed mid-save: 1 MiB original intact, staging was 0600 ({stranded} stranded by the dead connection); next save ok"
+    );
+
+    // Through a symlink: the file it points at is rewritten in place, so its
+    // inode, mode, owner and hard link survive, and the link stays a link.
+    let target = format!("{dir}/target.conf");
+    sh(
+        TEST,
+        Some("testuser"),
+        &format!(
+            "cd '{dir}' && printf 'old contents, longer than the new\\n' > target.conf && chmod 751 target.conf \
+             && ln -s target.conf link.conf && ln target.conf hard.conf"
+        ),
+    );
+    let before = attrs(&target);
+    ok("save through a symlink", conn.sftp_write(&format!("{dir}/link.conf"), b"new\n")).await;
+    assert_eq!(sh(TEST, None, &format!("cat '{target}'")), "new");
+    assert_eq!(attrs(&target), before, "inode, mode, link count and owner must not change");
+    assert_eq!(sh(TEST, None, &format!("readlink '{dir}/link.conf'")), "target.conf");
+    assert_eq!(sh(TEST, None, &format!("cat '{dir}/hard.conf'")), "new");
+    println!("[save] through a symlink: in place, {before} unchanged, link and hard link intact");
+
+    // A new file, an emptied file, and a directory, which must be refused
+    // without a copy appearing inside it.
+    let fresh = format!("{dir}/fresh.txt");
+    ok("save a new file", conn.sftp_write(&fresh, b"fresh")).await;
+    assert_eq!(ok("read new", conn.sftp_read(&fresh)).await, b"fresh");
+    ok("save empty", conn.sftp_write(&fresh, b"")).await;
+    assert_eq!(ok("read emptied", conn.sftp_read(&fresh)).await, b"");
+    let e = err("save onto a directory", conn.sftp_write(&format!("{dir}/sub"), b"x")).await;
+    assert!(e.to_lowercase().contains("is a directory"), "{e}");
+    assert_eq!(sh(TEST, None, &format!("ls -A '{dir}/sub' | wc -l")), "0");
+    println!("[save] new file, empty save, directory refused -> {e:?}");
+
+    // Elevated: a root-owned 0640 file in a directory the login user cannot
+    // enter keeps its owner and mode.
+    let mut su = login(app, "live-save-sudo").await;
+    su.set_sudo_password(Some("testpass".into()));
+    let root_file = "/opt/servera-live/root.conf";
+    sh(TEST, None, &format!("printf 'root old contents\\n' > {root_file} && chmod 640 {root_file}"));
+    ok("elevated save", su.sftp_write(root_file, b"root new\n")).await;
+    assert_eq!(sh(TEST, None, &format!("cat {root_file}; stat -c ' %U:%G %a' {root_file}")), "root new\n root:root 640");
+    assert_eq!(ok("elevated read", su.sftp_read(root_file)).await, b"root new\n");
+    assert_eq!(sh(TEST, None, "ls /tmp | grep -c '^servera-save-' || true"), "0", "staging file left behind");
+    println!("[save] elevated save kept root:root 640; no staging left in /tmp");
 }
 
 // ── Log streams ───────────────────────────────────────────────────────────────

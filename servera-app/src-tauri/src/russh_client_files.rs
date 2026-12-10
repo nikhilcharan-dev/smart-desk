@@ -24,6 +24,7 @@ use crate::ssh_client::{ps_escape, FileNode};
 use base64::Engine as _;
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::client::{Config as SftpConfig, SftpSession};
+use russh_sftp::protocol::{FileAttributes, OpenFlags};
 use std::future::Future;
 use std::path::Path;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -72,6 +73,18 @@ fn sort_nodes(nodes: &mut [FileNode]) {
 /// `/name` rather than `//name`, which POSIX leaves implementation-defined.
 fn join_remote(dir: &str, name: &str) -> String {
     format!("{}/{}", dir.trim_end_matches('/'), name)
+}
+
+/// A command's stdout, but only if it exited 0. `lenient` accepts a failure
+/// that printed something, which is right for status-style commands and wrong
+/// wherever the output is the payload: a read that dies halfway would come
+/// back as a shorter file, and saving it would make the loss permanent.
+fn strict(out: CmdOutput) -> Result<String, String> {
+    if out.code == 0 {
+        return Ok(out.stdout);
+    }
+    let err = out.stderr.trim();
+    Err(if err.is_empty() { format!("Command failed (exit {})", out.code) } else { err.to_string() })
 }
 
 fn unix_millis() -> u128 {
@@ -196,6 +209,16 @@ impl RusshExecConn {
             Ok(v) => Ok(v),
             Err(e) if self.can_escalate() && is_permission_error(&e) => fallback.await,
             Err(e) => Err(e),
+        }
+    }
+
+    /// `exec_command_sudo` without its lenient exit-code handling: the full
+    /// output, for callers that pass it through `strict`.
+    async fn sudo_full(&self, cmd: &str) -> Result<CmdOutput, String> {
+        if self.remote_os == RemoteOs::Windows || self.is_root {
+            self.exec_command_full(cmd).await
+        } else {
+            self.run_sudo(cmd).await
         }
     }
 
@@ -440,65 +463,114 @@ impl RusshExecConn {
         if self.remote_os == RemoteOs::Windows {
             return Err(format!("Cannot read {}: permission denied", path));
         }
-        let encoded = self.exec_command_sudo(&format!("base64 {}", shell_escape(path))).await?;
+        let encoded = strict(self.sudo_full(&format!("base64 {}", shell_escape(path))).await?)?;
         let stripped: String = encoded.chars().filter(|c| !c.is_whitespace()).collect();
         base64::engine::general_purpose::STANDARD
             .decode(stripped)
             .map_err(|e| format!("Could not decode elevated read of {}: {}", path, e))
     }
 
+    /// Replace a file's contents (the editor's save).
+    ///
+    /// Opening the target for writing truncates it before a single byte has
+    /// crossed the network, so a connection that drops, a channel that dies or
+    /// an app closed mid-save used to leave it empty or cut short. On Unix the
+    /// bytes therefore go to a private staging file first, and only once that
+    /// is complete does the remote host copy it over the target itself. That
+    /// copy is local to the server, and it rewrites the file in place: owner,
+    /// mode, symlinks, hard links and SELinux label all stay as they were,
+    /// which a rename over the target would not keep.
     pub async fn sftp_write(&self, path: &str, content: &[u8]) -> Result<(), String> {
-        self.with_sudo_fallback(
-            // Not `SftpSession::write`: it opens with WRITE alone, so a new file
-            // fails with "No such file" and a shorter overwrite leaves the old
-            // tail behind. `create` is CREATE | TRUNCATE | WRITE, as on ssh2.
-            self.sftp_call(|s| async move {
-                let mut file = s.create(path).await?;
-                file.write_all(content).await?;
-                file.shutdown().await?;
-                Ok(())
-            }),
-            self.sftp_write_sudo(path, content),
-        )
-        .await
-    }
-
-    /// Write `content` to `temp_path` on a throwaway SFTP channel, then move it
-    /// into place elevated — for destinations the login user cannot write.
-    pub async fn sftp_write_sudo(&self, path: &str, content: &[u8]) -> Result<(), String> {
-        let timestamp = unix_millis();
-        let temp_path = match self.remote_os {
-            // Windows usually doesn't need sudo-like copy if SSH is admin, but we follow the temp pattern
-            RemoteOs::Windows => format!("C:\\Windows\\Temp\\servera_upload_{}", timestamp),
-            _ => format!("/tmp/servera_upload_{}", timestamp),
-        };
-
-        let sftp = self.open_sftp(false).await?;
-        let staged = async {
-            let mut file = sftp.create(temp_path.as_str()).await.map_err(|e| e.to_string())?;
-            file.write_all(content).await.map_err(|e| e.to_string())?;
-            file.shutdown().await.map_err(|e| e.to_string())
-        }
-        .await;
-        let _ = sftp.close().await;
-        staged?;
-
         match self.remote_os {
             RemoteOs::Windows => {
+                self.sftp_call(|s| async move {
+                    // CREATE | TRUNCATE | WRITE. `SftpSession::write` opens with
+                    // WRITE alone, which leaves the old tail behind a shorter file.
+                    let mut file = s.create(path).await?;
+                    file.write_all(content).await?;
+                    file.shutdown().await?;
+                    Ok(())
+                })
+                .await
+            }
+            _ => self.write_staged(path, content, false).await,
+        }
+    }
+
+    /// `sftp_write` that goes straight to elevation instead of trying the
+    /// login user first.
+    pub async fn sftp_write_sudo(&self, path: &str, content: &[u8]) -> Result<(), String> {
+        match self.remote_os {
+            RemoteOs::Windows => {
+                let temp_path = format!("C:\\Windows\\Temp\\servera_upload_{}", unix_millis());
+                let sftp = self.open_sftp(false).await?;
+                let staged = async {
+                    let mut file = sftp.create(temp_path.as_str()).await.map_err(|e| e.to_string())?;
+                    file.write_all(content).await.map_err(|e| e.to_string())?;
+                    file.shutdown().await.map_err(|e| e.to_string())
+                }
+                .await;
+                let _ = sftp.close().await;
+                staged?;
                 let cmd = format!(
                     "powershell -NoProfile -Command \"Copy-Item -Path {} -Destination {} -Force; Remove-Item {}\"",
                     ps_escape(&temp_path),
                     ps_escape(path),
                     ps_escape(&temp_path)
                 );
-                self.exec_command(&cmd).await?;
+                self.exec_command(&cmd).await.map(|_| ())
             }
-            _ => {
-                let cmd = format!("cp {} {}", shell_escape(&temp_path), shell_escape(path));
-                let moved = self.exec_command_sudo(&cmd).await;
-                let _ = self.exec_command(&format!("rm {}", shell_escape(&temp_path))).await;
-                moved?;
-            }
+            _ => self.write_staged(path, content, true).await,
+        }
+    }
+
+    /// Stage `content` in /tmp, then `cat` it over `path` on the remote host:
+    /// as the login user, escalating if that is refused, or elevated outright.
+    /// The staging file is removed whatever happens.
+    async fn write_staged(&self, path: &str, content: &[u8], always_sudo: bool) -> Result<(), String> {
+        let staged = format!("/tmp/servera-save-{}", uuid::Uuid::new_v4().simple());
+        let result = async {
+            self.stage(&staged, content).await?;
+            // `cat > path` and not `cp`: it opens the target the same way (in
+            // place, through a symlink), but a directory is an error rather
+            // than somewhere to drop a copy, and it is the same on GNU, BSD
+            // and BusyBox. Under `sh -c` so the login shell (fish, csh, a
+            // .bashrc that sets noclobber) has no say in what `>` means.
+            let inner = format!("cat -- {} > {}", shell_escape(&staged), shell_escape(path));
+            let cmd = format!("sh -c {}", shell_escape(&inner));
+            let out = if always_sudo {
+                self.sudo_full(&cmd).await?
+            } else {
+                self.exec_elevated(&cmd).await?
+            };
+            strict(out).map(|_| ())
+        }
+        .await;
+        let _ = self.exec_command_full(&format!("rm -f -- {}", shell_escape(&staged))).await;
+        result
+    }
+
+    /// Write `content` to a new staging file and confirm all of it landed.
+    /// EXCLUDE refuses a name that already exists, so nothing planted in /tmp
+    /// can redirect the write; 0600 keeps the contents of a file being saved
+    /// elevated (a key, /etc/shadow) away from other users while it waits.
+    async fn stage(&self, staged: &str, content: &[u8]) -> Result<(), String> {
+        let attrs = FileAttributes { permissions: Some(0o600), ..FileAttributes::empty() };
+        let size = self
+            .sftp_call(|s| async move {
+                let flags = OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE;
+                let mut file = s.open_with_flags_and_attributes(staged, flags, attrs).await?;
+                file.write_all(content).await?;
+                file.shutdown().await?;
+                Ok(s.metadata(staged).await?.len())
+            })
+            .await
+            .map_err(|e| format!("Could not stage the new contents in /tmp: {e}"))?;
+        if size != content.len() as u64 {
+            return Err(format!(
+                "The staged copy is {size} bytes, not {}; the file was left untouched",
+                content.len()
+            ));
         }
         Ok(())
     }
@@ -999,6 +1071,15 @@ impl RusshExecConn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strict_rejects_a_failed_command_even_when_it_printed_output() {
+        let out = |stdout: &str, stderr: &str, code| CmdOutput { stdout: stdout.into(), stderr: stderr.into(), code };
+        assert_eq!(strict(out("aGVs\n", "", 0)), Ok("aGVs\n".to_string()));
+        // A read that died halfway: partial output must not pass as the file.
+        assert_eq!(strict(out("aGVs", "base64: read error: Input/output error", 1)), Err("base64: read error: Input/output error".to_string()));
+        assert_eq!(strict(out("aGVs", "", -1)), Err("Command failed (exit -1)".to_string()));
+    }
 
     #[test]
     fn permission_errors_are_recognised_in_every_shape_a_server_reports_them() {
