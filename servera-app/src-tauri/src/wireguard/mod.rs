@@ -152,6 +152,16 @@ fn parse_interface_ip(address: &str) -> Result<IpAddr, String> {
     first.ok_or_else(|| format!("Invalid WireGuard interface Address '{}'", address))
 }
 
+/// The tunnel MTU when the .conf sets none. wg-quick derives one from the
+/// route (1420 on a 1500-byte link), but this tunnel runs in userspace with no
+/// route to ask, and 1420 needs the whole path to carry 1480-byte UDP packets
+/// (1500 over IPv6). A PPPoE, mobile or double-NAT uplink that cannot drops
+/// every full-size packet: the terminal and file opens still work, since they
+/// send only small packets up, but any save or upload stalls, and with it the
+/// whole connection behind the stuck data. 1280, the IPv6 minimum WireGuard
+/// recommends for unknown paths, needs 1360.
+const DEFAULT_MTU: usize = 1280;
+
 fn build_spec(wg: &WireGuardConfig, private_key_b64: &str) -> Result<(EngineSpec, IpAddr), String> {
     let private_key = engine::decode_key_b64(private_key_b64)?;
     let peer_public_key = engine::decode_key_b64(&wg.public_key)
@@ -184,7 +194,7 @@ fn build_spec(wg: &WireGuardConfig, private_key_b64: &str) -> Result<(EngineSpec
         // Default to 25s keepalive when the .conf doesn't set one — desktop
         // clients are almost always behind NAT and go silent between commands.
         keepalive: wg.persistent_keepalive.or(Some(25)),
-        mtu: wg.mtu.map(|m| m as usize).unwrap_or(1420),
+        mtu: wg.mtu.map(|m| m as usize).unwrap_or(DEFAULT_MTU),
     };
     Ok((spec, endpoint_addr.ip()))
 }

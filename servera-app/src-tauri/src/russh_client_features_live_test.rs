@@ -13,6 +13,16 @@
 //!     -e USER_NAME=mfauser -e USER_PASSWORD=mfapass -e SUDO_ACCESS=true \
 //!     -p 12224:2222 linuxserver/openssh-server:latest
 //!
+//! `LIVE_ONLY=wg` (run only when named) also needs a WireGuard gateway on the
+//! rig's network, in front of `servera-russh-test`; its section drops large
+//! packets inside it with iptables and removes the rule afterwards:
+//!
+//!   docker run -d --name servera-wg-gw --cap-add=NET_ADMIN \
+//!     --sysctl net.ipv4.conf.all.src_valid_mark=1 --sysctl net.ipv4.ip_forward=1 \
+//!     -e PUID=1000 -e PGID=1000 -e TZ=Etc/UTC -e SERVERURL=127.0.0.1 -e SERVERPORT=12251 \
+//!     -e PEERS=1 -e INTERNAL_SUBNET=10.13.13.0 -e ALLOWEDIPS=0.0.0.0/0 \
+//!     -p 12251:51820/udp --network servera-test-net linuxserver/wireguard:latest
+//!
 //! `servera-russh-test` is where nearly everything runs: testuser/testpass,
 //! which has sudo but only with its password. The tests put root-owned fixtures
 //! under /opt/servera-live* in it and remove them afterwards; the MFA test
@@ -314,6 +324,13 @@ pub(super) async fn scenarios(app: AppHandle) {
     }
     sessions_settle_at(TEST, baseline, "every connection of the feature tests is gone").await;
     println!("[teardown] sshd sessions on {TEST}: {baseline} before, {} after", sshd_sessions(TEST).len());
+
+    // Needs the WireGuard container, so only when asked for by name. After the
+    // settle check: a stopped userspace tunnel never sends its FIN, so the
+    // server keeps those sessions until they time out.
+    if only.split(',').any(|s| s.trim() == "wg") {
+        Box::pin(wireguard_gateway(&app, &work, &local)).await;
+    }
 
     if want("key") {
         Box::pin(key_auth(&app, &local)).await;
@@ -712,6 +729,106 @@ async fn stalled_saves(app: &AppHandle, work: &str) {
     assert_eq!(sh(TEST, None, &format!("cat '{file}'")), "KEY=new");
     assert_eq!(sh(TEST, None, "ls /tmp | grep -c '^servera-save-' || true"), "0", "staging file left behind");
     println!("[stall] file untouched; open and save on the same connection right after: ok");
+}
+
+// ── Through a WireGuard gateway (onetun) ──────────────────────────────────────
+
+const WG: &str = "servera-wg-gw";
+
+/// onetun reports trouble only through the `log` facade, and the app installs
+/// no logger, so its warnings and errors are collected here and printed.
+static ONETUN_LOG: StdMutex<Vec<String>> = StdMutex::new(Vec::new());
+struct OnetunLog;
+impl log::Log for OnetunLog {
+    fn enabled(&self, m: &log::Metadata) -> bool {
+        m.level() <= log::Level::Warn
+    }
+    fn log(&self, r: &log::Record) {
+        if self.enabled(r.metadata()) {
+            ONETUN_LOG.lock().unwrap().push(format!("{} {}: {}", r.level(), r.target(), r.args()));
+        }
+    }
+    fn flush(&self) {}
+}
+static ONETUN_LOGGER: OnetunLog = OnetunLog;
+
+/// Bring up the gateway at `mtu` (None: the app default) and connect to the
+/// target through it, as a profile behind the gateway does.
+async fn through_gateway(
+    app: &AppHandle,
+    local: &Path,
+    slot: &crate::wireguard::GatewaySlot,
+    mtu: Option<u16>,
+    session: &str,
+) -> RusshExecConn {
+    let conf = local.join("wg-peer1.conf");
+    let (copied, out) = docker(&["cp", &format!("{WG}:/config/peer1/peer1.conf"), conf.to_str().unwrap()]);
+    assert!(copied, "copy the peer config: {out}");
+    let mut wg = crate::ssh_config::wireguard::parse_wireguard_config(&conf)
+        .unwrap()
+        .expect("a WireGuard config");
+    wg.allowed_ips = "172.20.0.0/16".into();
+    wg.mtu = mtu;
+    let key = wg.private_key.clone().expect("a private key");
+    ok("start the gateway", async {
+        tokio::task::block_in_place(|| crate::wireguard::start_gateway(app, slot, None, &wg, &key, &[]))
+    })
+    .await;
+    let (_, ip) = docker(&["inspect", "-f", "{{(index .NetworkSettings.Networks \"servera-test-net\").IPAddress}}", TEST]);
+    let (host, port) = crate::wireguard::resolve_dial_target(app, slot, ip.trim(), 2222, None).unwrap();
+    ok(
+        "connect through the gateway",
+        RusshExecConn::connect(&host, port, "testuser", Some("testpass"), None, app, session, None),
+    )
+    .await
+}
+
+/// Saving through the in-app WireGuard gateway (onetun). A path that cannot
+/// carry full-size packets uphill (PPPoE, mobile, double NAT) used to let the
+/// terminal and file opens through, as they send only small packets up, while
+/// a save stalled until it timed out and wedged the connection behind it.
+async fn wireguard_gateway(app: &AppHandle, work: &str, local: &Path) {
+    let _ = log::set_logger(&ONETUN_LOGGER).map(|()| log::set_max_level(log::LevelFilter::Warn));
+    let slot: crate::wireguard::GatewaySlot = StdMutex::new(None);
+    let dir = format!("{work}/wg");
+    sh(TEST, Some("testuser"), &format!("mkdir -p '{dir}' && head -c 2097152 /dev/urandom > '{dir}/2m.bin'"));
+    let file = format!("{dir}/app.env");
+    let small = b"KEY=value\n".repeat(400);
+
+    let conn = through_gateway(app, local, &slot, None, "live-wg").await;
+    ok("clean link: save 4 KB", conn.sftp_write(&file, &small)).await;
+    let t = Instant::now();
+    assert_eq!(ok("clean link: read 2 MiB", conn.sftp_read(&format!("{dir}/2m.bin"))).await.len(), 2 << 20);
+    println!("[wg] clean link: save 4 KB ok, 2 MiB read in {:?}", t.elapsed());
+    drop(conn);
+
+    // Packets over 1400 bytes are dropped on the way to the server; the way
+    // back is untouched.
+    let rule = "INPUT -p udp --dport 51820 -m length --length 1401:65535 -j DROP";
+    sh(WG, None, &format!("iptables -I {rule}"));
+
+    let conn = through_gateway(app, local, &slot, Some(1420), "live-wg-1420").await;
+    ok("MTU 1420: a command", conn.exec_command("echo alive")).await;
+    ok("MTU 1420: open the file", conn.sftp_read(&file)).await;
+    let stalled = tokio::time::timeout(Duration::from_secs(15), conn.sftp_write(&file, &small)).await;
+    assert!(stalled.is_err(), "with MTU 1420 the save should stall on this path: {stalled:?}");
+    println!("[wg] 1400-byte uplink, MTU 1420: command and open ok, save still stalled after 15 s");
+    drop(conn);
+
+    let conn = through_gateway(app, local, &slot, None, "live-wg-default").await;
+    ok("default MTU: a command", conn.exec_command("echo alive")).await;
+    ok("default MTU: open the file", conn.sftp_read(&file)).await;
+    let t = Instant::now();
+    ok("default MTU: save 4 KB", conn.sftp_write(&file, &small)).await;
+    assert_eq!(ok("default MTU: read it back", conn.sftp_read(&file)).await, small);
+    println!("[wg] 1400-byte uplink, default MTU: command, open and save ok (save in {:?})", t.elapsed());
+    drop(conn);
+
+    sh(WG, None, &format!("iptables -D {rule}"));
+    for line in ONETUN_LOG.lock().unwrap().iter().take(10) {
+        println!("[wg] onetun: {line}");
+    }
+    crate::wireguard::stop_gateway(app, &slot);
 }
 
 // ── Log streams ───────────────────────────────────────────────────────────────
