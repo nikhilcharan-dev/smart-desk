@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getVersion } from "@tauri-apps/api/app";
 import "./StartupAnimation.css";
 
 /* ─────────────────────────────────────────
@@ -33,7 +34,7 @@ function providerEndpoint(aiConfig) {
  * Unresolved lines show a neutral "loading" state.
  */
 function buildLines(diag) {
-    const { profiles, aiConfig, aiTest } = diag;
+    const { version, profiles, aiConfig, aiTest } = diag;
 
     // ── Line 4: profile count ──────────────────────────────────────────
     let profileLine;
@@ -85,15 +86,15 @@ function buildLines(diag) {
     }
 
     return [
-        /* 0 */ { tag: "BOOT",  type: "boot",  text: "Servera v2.4.1 · Tauri 2 runtime starting",            hi: null },
-        /* 1 */ { tag: "OK",    type: "ok",    text: "Rust backend initialized · ",                            hi: "44 commands registered",          hiClass: "hi-ok"   },
+        /* 0 */ { tag: "BOOT",  type: "boot",  text: `Servera${version ? ` v${version}` : ""} · Tauri 2 runtime starting`, hi: null },
+        /* 1 */ { tag: "OK",    type: "ok",    text: "Rust backend initialized · ",                            hi: "IPC bridge ready",                hiClass: "hi-ok"   },
         /* 2 */ { tag: "OK",    type: "ok",    text: "Keyring connected · ",                                   hi: "OS credential store ready",       hiClass: "hi-ok"   },
         /* 3 */ { tag: "SSH",   type: "info",  text: "Profile store · ",                                       hi: "~/.servera/profiles.json",        hiClass: "hi-info" },
         /* 4 */ profileLine,
         /* 5 */ aiProviderLine,
         /* 6 */ aiStatusLine,
         /* 7 */ { tag: "OK",    type: "ok",    text: "SSH agent ready · ",                                     hi: "russh handshake layer online",    hiClass: "hi-ok"   },
-        /* 8 */ { tag: "OK",    type: "ok",    text: "Frontend mounted · ",                                    hi: "React 19 · Vite 6",               hiClass: "hi-ok"   },
+        /* 8 */ { tag: "OK",    type: "ok",    text: "Frontend mounted · ",                                    hi: "React 19 · Vite 7",               hiClass: "hi-ok"   },
         /* 9 */ { tag: "RDY",   type: "ready", text: "All systems nominal · ",                                 hi: "Ready.",                          hiClass: "hi-ready"},
     ];
 }
@@ -186,7 +187,7 @@ export default function StartupAnimation({ onDone, onFadingStart }) {
     const [fading, setFading]             = useState(false);
 
     // Real diagnostic data — null = still loading
-    const [diag, setDiag] = useState({ profiles: null, aiConfig: null, aiTest: null });
+    const [diag, setDiag] = useState({ version: null, profiles: null, aiConfig: null, aiTest: null });
 
     const { playBlip, playReady, playWhoosh } = useBootAudio();
 
@@ -195,6 +196,11 @@ export default function StartupAnimation({ onDone, onFadingStart }) {
 
     // ── Kick off all fetches immediately on mount ──────────────────────
     useEffect(() => {
+        // App version, from tauri.conf.json
+        getVersion()
+            .then(version => setDiag(d => ({ ...d, version })))
+            .catch(() => {});
+
         // Profile count
         invoke("load_profiles")
             .then(profiles => setDiag(d => ({ ...d, profiles })))
