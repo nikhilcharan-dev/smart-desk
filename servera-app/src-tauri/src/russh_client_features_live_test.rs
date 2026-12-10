@@ -297,6 +297,9 @@ pub(super) async fn scenarios(app: AppHandle) {
     if want("saves") {
         Box::pin(editor_saves(&app, &work)).await;
     }
+    if want("stall") {
+        Box::pin(stalled_saves(&app, &work)).await;
+    }
     if want("log") {
         Box::pin(log_streams(&app, &work)).await;
     }
@@ -656,6 +659,59 @@ async fn editor_saves(app: &AppHandle, work: &str) {
     assert_eq!(ok("elevated read", su.sftp_read(root_file)).await, b"root new\n");
     assert_eq!(sh(TEST, None, "ls /tmp | grep -c '^servera-save-' || true"), "0", "staging file left behind");
     println!("[save] elevated save kept root:root 640; no staging left in /tmp");
+}
+
+// ── A server that stops answering mid-save ────────────────────────────────────
+
+/// Freeze the container `after` the call, for `for_secs`, on its own thread.
+fn freeze(after: Duration, for_secs: u64) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        std::thread::sleep(after);
+        let (paused, out) = docker(&["pause", TEST]);
+        assert!(paused, "docker pause: {out}");
+        std::thread::sleep(Duration::from_secs(for_secs));
+        let (resumed, out) = docker(&["unpause", TEST]);
+        assert!(resumed, "docker unpause: {out}");
+    })
+}
+
+/// What the ssh2 build showed as "Timed out waiting on socket" on a save and
+/// then "[Session(-9)] Timed out waiting on socket" on every later open: the
+/// server (or the network) stops answering in the middle of a save. A short
+/// stall must only delay the save. One past the SFTP request timeout must
+/// fail it without touching the file, and the next open on the same
+/// connection must work.
+async fn stalled_saves(app: &AppHandle, work: &str) {
+    let conn = login(app, "live-stall").await;
+    let file = format!("{work}/stall.env");
+    let original = b"KEY=value\nOTHER=thing\n".repeat(1000);
+    ok("seed", conn.sftp_write(&file, &original)).await;
+    let payload = vec![b'x'; 64 * 1024 * 1024];
+
+    let stall = freeze(Duration::from_millis(300), 10);
+    let t = Instant::now();
+    ok("save through a 10 s stall", conn.sftp_write(&file, &payload)).await;
+    let took = t.elapsed();
+    stall.join().unwrap();
+    assert!(took >= Duration::from_secs(10), "the stall must have hit the save in flight ({took:?})");
+    assert_eq!(sh(TEST, None, &format!("stat -c %s '{file}'")), payload.len().to_string());
+    println!("[stall] server frozen 10 s mid-save: the save waited and completed in {took:?}");
+
+    ok("reseed", conn.sftp_write(&file, &original)).await;
+    let want = sh(TEST, None, &format!("sha256sum '{file}' | cut -d' ' -f1"));
+    let stall = freeze(Duration::from_millis(300), 35);
+    let t = Instant::now();
+    let e = err("save through a 35 s stall", conn.sftp_write(&file, &payload)).await;
+    let took = t.elapsed();
+    stall.join().unwrap();
+    println!("[stall] server frozen 35 s mid-save -> {e:?} after {took:?}");
+    assert!(e.contains("the file was not changed"), "{e}");
+    assert_eq!(sh(TEST, None, &format!("sha256sum '{file}' | cut -d' ' -f1")), want, "the file must be untouched");
+    assert_eq!(ok("open after the failed save", conn.sftp_read(&file)).await, original);
+    ok("save after the failed save", conn.sftp_write(&file, b"KEY=new\n")).await;
+    assert_eq!(sh(TEST, None, &format!("cat '{file}'")), "KEY=new");
+    assert_eq!(sh(TEST, None, "ls /tmp | grep -c '^servera-save-' || true"), "0", "staging file left behind");
+    println!("[stall] file untouched; open and save on the same connection right after: ok");
 }
 
 // ── Log streams ───────────────────────────────────────────────────────────────

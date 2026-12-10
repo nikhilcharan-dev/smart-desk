@@ -565,7 +565,7 @@ impl RusshExecConn {
                 Ok(s.metadata(staged).await?.len())
             })
             .await
-            .map_err(|e| format!("Could not stage the new contents in /tmp: {e}"))?;
+            .map_err(|e| format!("The new contents did not reach the server ({e}); the file was not changed"))?;
         if size != content.len() as u64 {
             return Err(format!(
                 "The staged copy is {size} bytes, not {}; the file was left untouched",
