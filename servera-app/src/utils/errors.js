@@ -6,8 +6,8 @@
  * own. By the time an error surfaces here, elevation has already been tried, so
  * the useful question is never "should I retry with sudo?" but "why couldn't
  * sudo finish?". Two backend sentinels answer that, and both are fixable by the
- * user — show those instead of the raw libssh2 text (`[SFTP(3)] permission
- * denied`), which tells them nothing actionable.
+ * user — show those instead of the raw SFTP status text (russh-sftp's
+ * `Permission denied: ...`), which tells them nothing actionable.
  */
 
 const PERMISSION_MARKERS = [

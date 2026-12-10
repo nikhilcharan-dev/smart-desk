@@ -92,7 +92,7 @@ function buildLines(diag) {
         /* 4 */ profileLine,
         /* 5 */ aiProviderLine,
         /* 6 */ aiStatusLine,
-        /* 7 */ { tag: "OK",    type: "ok",    text: "SSH agent ready · ",                                     hi: "libssh2 handshake layer online",  hiClass: "hi-ok"   },
+        /* 7 */ { tag: "OK",    type: "ok",    text: "SSH agent ready · ",                                     hi: "russh handshake layer online",    hiClass: "hi-ok"   },
         /* 8 */ { tag: "OK",    type: "ok",    text: "Frontend mounted · ",                                    hi: "React 19 · Vite 6",               hiClass: "hi-ok"   },
         /* 9 */ { tag: "RDY",   type: "ready", text: "All systems nominal · ",                                 hi: "Ready.",                          hiClass: "hi-ready"},
     ];
