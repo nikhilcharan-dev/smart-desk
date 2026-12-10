@@ -24,6 +24,84 @@
     white-space: nowrap;
 }
 
+/* ── Latency indicator ──────────────────────────── */
+.topbar-latency {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: 8px;
+    padding: 2px 7px 2px 5px;
+    border-radius: 20px;
+    border: 1px solid transparent;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    transition: background 0.3s, border-color 0.3s, color 0.3s;
+    cursor: default;
+}
+
+.topbar-latency-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    transition: background 0.3s;
+}
+
+.topbar-latency-val {
+    line-height: 1;
+}
+
+/* Good: < 60 ms */
+.topbar-latency.lat-good {
+    background: rgba(63, 185, 80, 0.10);
+    border-color: rgba(63, 185, 80, 0.25);
+    color: #4ade80;
+}
+.topbar-latency.lat-good .topbar-latency-dot {
+    background: #3fb950;
+    box-shadow: 0 0 0 2px rgba(63, 185, 80, 0.25);
+}
+
+/* Medium: 60–149 ms */
+.topbar-latency.lat-medium {
+    background: rgba(210, 153, 34, 0.10);
+    border-color: rgba(210, 153, 34, 0.25);
+    color: #fbbf24;
+}
+.topbar-latency.lat-medium .topbar-latency-dot {
+    background: #d29922;
+    box-shadow: 0 0 0 2px rgba(210, 153, 34, 0.25);
+}
+
+/* Poor: ≥ 150 ms */
+.topbar-latency.lat-poor {
+    background: rgba(248, 81, 73, 0.10);
+    border-color: rgba(248, 81, 73, 0.25);
+    color: #f87171;
+    animation: lat-pulse 1.8s ease-in-out infinite;
+}
+.topbar-latency.lat-poor .topbar-latency-dot {
+    background: #f85149;
+    box-shadow: 0 0 0 2px rgba(248, 81, 73, 0.25);
+}
+
+/* Unknown / no session */
+.topbar-latency.lat-unknown {
+    background: rgba(107, 114, 128, 0.08);
+    border-color: rgba(107, 114, 128, 0.15);
+    color: #6b7280;
+}
+.topbar-latency.lat-unknown .topbar-latency-dot {
+    background: #4b5563;
+}
+
+@keyframes lat-pulse {
+    0%, 100% { opacity: 1; }
+    50%       { opacity: 0.6; }
+}
+
+
 .topbar-right {
     position: relative;
     display: flex;

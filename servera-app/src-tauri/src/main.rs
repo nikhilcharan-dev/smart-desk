@@ -11,11 +11,13 @@ mod wireguard;
 mod known_hosts;
 mod vscode_remote;
 mod vault;
+mod russh_client;
+mod russh_tunnel;
 
 use ai_config::{AiConfig, AiConfigManager};
 use profile_manager::{Profile, ProfileManager};
-use ssh_client::{spawn_read_thread, spawn_exec_keepalive_thread, spawn_log_reader, SshConnection, SshExecConn, SshTunnel};
-use std::sync::{Arc, Mutex};
+use russh_client::{DialTarget, RusshExecConn};
+use std::sync::Mutex;
 use std::collections::{HashMap, HashSet};
 use tauri::{AppHandle, State, Manager};
 use serde::{Deserialize, Serialize};
@@ -25,30 +27,29 @@ use sysinfo::{System, Disks};
    STATE
    ========================= */
 
-type SharedSession = Arc<Mutex<Option<SshConnection>>>;
-type SharedExecConn = Arc<Mutex<Option<SshExecConn>>>;
-type SharedChannel = Arc<Mutex<Option<ssh2::Channel>>>;
 type MfaSender = tokio::sync::oneshot::Sender<Vec<String>>;
 type HostKeySender = tokio::sync::oneshot::Sender<bool>;
 
-struct LogStreamHandle {
-    #[allow(dead_code)]
-    session: ssh2::Session,
-    channel: SharedChannel,
-    stop_flag: Arc<std::sync::atomic::AtomicBool>,
-}
-
 struct AppState {
-    sessions: Mutex<HashMap<String, SharedSession>>,
-    exec_conns: Mutex<HashMap<String, SharedExecConn>>,
+    /// One SSH connection per session id. Everything the app does to a host —
+    /// commands, SFTP, the latency probe, log streams, tunnels — is a channel
+    /// on it, so cloning a value out and awaiting the clone never contends
+    /// with anything else using the connection. See russh_client.rs.
+    conns: Mutex<HashMap<String, RusshExecConn>>,
+    /// The terminal of each session or split pane, keyed by the same ids as
+    /// `conns` — except a split pane, which shares its host's existing
+    /// connection and so has a PTY here and no entry there.
+    russh_ptys: Mutex<HashMap<String, russh_client::RusshPtySession>>,
     mfa_channels: Mutex<HashMap<String, MfaSender>>,
     host_key_channels: Mutex<HashMap<String, HostKeySender>>,
     // Session ids that trust an unknown host key on first sight instead of
     // prompting — set for saved-profile connections, where the user already
     // vouched for the host by saving it. Changed keys still hard-refuse.
     auto_trust_sessions: Mutex<HashSet<String>>,
-    log_streams: Mutex<HashMap<String, LogStreamHandle>>,
-    tunnels: Mutex<HashMap<String, SshTunnel>>,
+    /// Dropping a value stops its stream.
+    log_streams: Mutex<HashMap<String, russh_client::LogStream>>,
+    /// Dropping a value stops its tunnel — see `RusshTunnel`'s `Drop` impl.
+    russh_tunnels: Mutex<HashMap<String, russh_tunnel::RusshTunnel>>,
     wireguard: wireguard::GatewaySlot,
     system: Mutex<System>,
 }
@@ -56,62 +57,61 @@ struct AppState {
 impl AppState {
     fn new() -> Self {
         Self {
-            sessions: Mutex::new(HashMap::new()),
-            exec_conns: Mutex::new(HashMap::new()),
+            conns: Mutex::new(HashMap::new()),
+            russh_ptys: Mutex::new(HashMap::new()),
             mfa_channels: Mutex::new(HashMap::new()),
             host_key_channels: Mutex::new(HashMap::new()),
             auto_trust_sessions: Mutex::new(HashSet::new()),
             log_streams: Mutex::new(HashMap::new()),
-            tunnels: Mutex::new(HashMap::new()),
+            russh_tunnels: Mutex::new(HashMap::new()),
             wireguard: Mutex::new(None),
             system: Mutex::new(System::new_all()),
         }
     }
 
-    fn get_session(&self, id: &str) -> Option<SharedSession> {
-        let guard = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+    /// A handle to the session's connection. Cheap: the value is a bundle of
+    /// `Arc`s, and the lock is never held past this call, so the caller can
+    /// await on the clone freely.
+    fn get_conn(&self, id: &str) -> Option<RusshExecConn> {
+        let guard = self.conns.lock().unwrap_or_else(|p| p.into_inner());
         guard.get(id).cloned()
     }
 
-    fn ensure_session(&self, id: &str) -> SharedSession {
-        let mut guard = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
-        guard.entry(id.to_string()).or_insert_with(|| Arc::new(Mutex::new(None))).clone()
+    fn set_conn(&self, id: &str, conn: RusshExecConn) {
+        let mut guard = self.conns.lock().unwrap_or_else(|p| p.into_inner());
+        guard.insert(id.to_string(), conn);
     }
 
-    fn close_session(&self, id: &str) {
-        let mut guard = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
-        let removed = guard.remove(id);
-        drop(guard);
-        // Removing the map entry is not enough: the reader thread spawned by
-        // `spawn_read_thread` holds its own Arc clone, so the connection would
-        // stay alive and keep emitting `ssh-output:<id>` from the OLD host —
-        // bleeding into the terminal after a reconnect to a different server.
-        // Clearing the inner Option makes the thread see `None` and break, and
-        // runs SshConnection::drop so the channel is actually torn down.
-        if let Some(session) = removed {
-            *lock_session(&session) = None;
-        }
+    /// Dropping the stored value releases the connection once nothing else
+    /// (an in-flight command, a tunnel riding on it) still holds it.
+    fn close_conn(&self, id: &str) {
+        let mut guard = self.conns.lock().unwrap_or_else(|p| p.into_inner());
+        guard.remove(id);
     }
 
-    fn get_exec_conn(&self, id: &str) -> Option<SharedExecConn> {
-        let guard = self.exec_conns.lock().unwrap_or_else(|p| p.into_inner());
+    /// Any live connection that was dialed to this target — what a split pane
+    /// opens its terminal on instead of dialing the same host again.
+    fn find_conn_matching(&self, ip: &str, port: u16, user: &str) -> Option<RusshExecConn> {
+        let guard = self.conns.lock().unwrap_or_else(|p| p.into_inner());
+        guard.values().find(|c| c.dial_matches(ip, port, user)).cloned()
+    }
+
+    fn get_russh_pty(&self, id: &str) -> Option<russh_client::RusshPtySession> {
+        let guard = self.russh_ptys.lock().unwrap_or_else(|p| p.into_inner());
         guard.get(id).cloned()
     }
 
-    fn ensure_exec_conn(&self, id: &str) -> SharedExecConn {
-        let mut guard = self.exec_conns.lock().unwrap_or_else(|p| p.into_inner());
-        guard.entry(id.to_string()).or_insert_with(|| Arc::new(Mutex::new(None))).clone()
+    fn set_russh_pty(&self, id: &str, pty: russh_client::RusshPtySession) {
+        let mut guard = self.russh_ptys.lock().unwrap_or_else(|p| p.into_inner());
+        guard.insert(id.to_string(), pty);
     }
 
-    fn close_exec_conn(&self, id: &str) {
-        let mut guard = self.exec_conns.lock().unwrap_or_else(|p| p.into_inner());
-        let removed = guard.remove(id);
-        drop(guard);
-        // An in-flight `exec_ssh_command` may still hold an Arc clone; clear the
-        // inner Option so it fails fast instead of running against the old host.
-        if let Some(exec) = removed {
-            *lock_exec(&exec) = None;
-        }
+    /// Dropping the removed `RusshPtySession` drops its `input_tx`; the
+    /// reader/writer task's `input_rx.recv()` then returns `None` and the
+    /// task exits on its own, closing its channel.
+    fn close_russh_pty(&self, id: &str) {
+        let mut guard = self.russh_ptys.lock().unwrap_or_else(|p| p.into_inner());
+        guard.remove(id);
     }
 
     fn register_mfa(&self, id: &str, tx: MfaSender) {
@@ -176,14 +176,74 @@ impl Drop for AutoTrustGuard<'_> {
     }
 }
 
-/// Helper to lock a session mutex, recovering from poisoned state.
-fn lock_session(session: &SharedSession) -> std::sync::MutexGuard<'_, Option<SshConnection>> {
-    session.lock().unwrap_or_else(|p| p.into_inner())
+/// The session's connection, or the error every command that needs one
+/// reports when there is none.
+fn conn_for(state: &AppState, session_id: &str) -> Result<RusshExecConn, String> {
+    state
+        .get_conn(session_id)
+        .ok_or_else(|| "No exec session found".to_string())
 }
 
-/// Helper to lock an exec-conn mutex, recovering from poisoned state.
-fn lock_exec(conn: &SharedExecConn) -> std::sync::MutexGuard<'_, Option<SshExecConn>> {
-    conn.lock().unwrap_or_else(|p| p.into_inner())
+/// What a session is dialed with, once the profile has been looked up and the
+/// WireGuard first-hop rewrite applied.
+struct SessionDial {
+    ip: String,
+    port: u16,
+    user: String,
+    password: Option<String>,
+    private_key: Option<String>,
+    jump: Option<String>,
+    /// Known from a previous connection (the profile remembers it); skips
+    /// detection when present.
+    remote_os: Option<ssh_client::RemoteOs>,
+    sudo_password: Option<String>,
+}
+
+/// Open the terminal and connection for `session_id`, returning the host key
+/// fingerprint and the remote OS.
+///
+/// A primary session dials its own connection, probes it (OS, root, latency
+/// channel) and opens a PTY on it. A split pane (`primary == false`) is only a
+/// terminal: it opens a PTY channel on the connection its host already has,
+/// rather than dialing the same host again, and only dials (without probes)
+/// when no such connection exists. Background commands always go through the
+/// main session's connection, so a pane needs nothing else.
+///
+/// Nothing is registered in `AppState` unless the whole sequence succeeds, so
+/// a failure — auth, the PTY channel refusing to open — leaves no
+/// half-registered session behind.
+async fn open_session(
+    state: &AppState,
+    app: &AppHandle,
+    session_id: &str,
+    dial: &SessionDial,
+    primary: bool,
+) -> Result<(String, ssh_client::RemoteOs), String> {
+    if !primary {
+        if let Some(conn) = state.find_conn_matching(&dial.ip, dial.port, &dial.user) {
+            let pty = conn.open_pty(app.clone(), session_id.to_string()).await?;
+            state.set_russh_pty(session_id, pty);
+            return Ok((conn.host_key_fingerprint.clone().unwrap_or_default(), conn.remote_os));
+        }
+    }
+
+    let target = DialTarget {
+        ip: &dial.ip,
+        port: dial.port,
+        user: &dial.user,
+        password: dial.password.as_deref(),
+        private_key: dial.private_key.as_deref(),
+        proxy_jump: dial.jump.as_deref(),
+    };
+    let mut conn = RusshExecConn::dial(&target, app, session_id, dial.remote_os, primary).await?;
+    conn.set_sudo_password(dial.sudo_password.clone());
+    let pty = conn.open_pty(app.clone(), session_id.to_string()).await?;
+
+    let fingerprint = conn.host_key_fingerprint.clone().unwrap_or_default();
+    let remote_os = conn.remote_os;
+    state.set_conn(session_id, conn);
+    state.set_russh_pty(session_id, pty);
+    Ok((fingerprint, remote_os))
 }
 
 /* =========================
@@ -271,19 +331,20 @@ async fn connect_to_profile(
     state: State<'_, AppState>,
     profile_id: String,
     session_id: String,
+    primary: Option<bool>,
 ) -> Result<String, String> {
-    tokio::task::block_in_place(|| {
-        // The user vouched for this host by saving it as a profile, so trust an
-        // unknown host key on first sight instead of prompting. The guard clears
-        // the flag when the dial finishes or bails out. A *changed* key is still
-        // hard-refused, and ad-hoc/Quick-Connect dials still get the prompt.
-        state.set_auto_trust(&session_id, true);
-        let _trust_guard = AutoTrustGuard { state: state.inner(), id: session_id.clone() };
+    // The user vouched for this host by saving it as a profile, so trust an
+    // unknown host key on first sight instead of prompting. The guard clears
+    // the flag when the dial finishes or bails out. A *changed* key is still
+    // hard-refused, and ad-hoc/Quick-Connect dials still get the prompt.
+    state.set_auto_trust(&session_id, true);
+    let _trust_guard = AutoTrustGuard { state: state.inner(), id: session_id.clone() };
 
+    // The keyring and the WireGuard resolver are synchronous.
+    let dial = tokio::task::block_in_place(|| -> Result<SessionDial, String> {
         let mgr = ProfileManager::new(&app);
-        let mut profiles = mgr.load()?;
-        let profile_idx = profiles.iter().position(|p| p.id == profile_id).ok_or("Profile not found")?;
-        let profile = &profiles[profile_idx];
+        let profiles = mgr.load()?;
+        let profile = profiles.iter().find(|p| p.id == profile_id).ok_or("Profile not found")?;
 
         let key_user = format!("profile:{}", profile_id);
         let password = profile_manager::get_password("servera", &key_user).ok();
@@ -301,55 +362,34 @@ async fn connect_to_profile(
             profile.wg_mode.as_deref(),
         )?;
 
-        let conn = SshConnection::new(
-            &dial_ip,
-            &profile.user,
-            dial_port,
-            password.as_deref(),
-            profile.private_key_path.as_deref(),
-            dial_jump.as_deref(),
-            &app,
-            &session_id
-        )?;
-        let fingerprint = conn.host_key_fingerprint.clone().unwrap_or_default();
+        Ok(SessionDial {
+            ip: dial_ip,
+            port: dial_port,
+            user: profile.user.clone(),
+            password,
+            private_key: profile.private_key_path.clone(),
+            jump: dial_jump,
+            remote_os: profile.remote_os.as_ref().map(|s| ssh_client::RemoteOs::from_str(s)),
+            sudo_password: profile_manager::get_password("servera-sudo", &key_user).ok(),
+        })
+    })?;
 
-        let session = state.ensure_session(&session_id);
-        let mut guard = lock_session(&session);
-        *guard = Some(conn);
-        drop(guard);
+    let primary = primary != Some(false);
+    let (fingerprint, detected_os) = open_session(&state, &app, &session_id, &dial, primary).await?;
 
-        let stored_os = profiles[profile_idx].remote_os.as_ref().map(|s| ssh_client::RemoteOs::from_str(s));
-
-        let exec_conn = SshExecConn::connect(
-            &dial_ip,
-            &profiles[profile_idx].user,
-            dial_port,
-            password.as_deref(),
-            profiles[profile_idx].private_key_path.as_deref(),
-            dial_jump.as_deref(),
-            &app,
-            &session_id,
-            stored_os
-        )?;
-
-        // If OS was just detected, persist it
-        if stored_os.is_none() {
-            profiles[profile_idx].remote_os = Some(exec_conn.remote_os.as_str().to_string());
-            let _ = mgr.save(profiles);
+    // Remember a freshly detected OS so the next connection skips the probe.
+    // Re-read the profiles rather than writing back the ones loaded before the
+    // dial, which could undo an edit made while it was in progress.
+    if primary && dial.remote_os.is_none() {
+        let mgr = ProfileManager::new(&app);
+        if let Ok(mut profiles) = mgr.load() {
+            if let Some(profile) = profiles.iter_mut().find(|p| p.id == profile_id) {
+                profile.remote_os = Some(detected_os.as_str().to_string());
+                let _ = mgr.save(profiles);
+            }
         }
-
-        // Attach the profile's sudo password (from the keyring) so elevated
-        // commands can escalate without re-prompting.
-        let mut exec_conn = exec_conn;
-        exec_conn.set_sudo_password(profile_manager::get_password("servera-sudo", &key_user).ok());
-
-        let exec = state.ensure_exec_conn(&session_id);
-        *lock_exec(&exec) = Some(exec_conn);
-        spawn_exec_keepalive_thread(exec);
-
-        spawn_read_thread(session_id, session, app);
-        Ok(fingerprint)
-    })
+    }
+    Ok(fingerprint)
 }
 
 /* =========================
@@ -367,28 +407,24 @@ async fn start_ssh_session(
     password: Option<String>,
     private_key: Option<String>,
     proxy_jump: Option<String>,
+    primary: Option<bool>,
 ) -> Result<String, String> {
-    tokio::task::block_in_place(|| {
-        let (dial_ip, dial_port, dial_jump) = wireguard::resolve_first_hop(
-            &app, &state.wireguard, &ip, port, proxy_jump.as_deref(), None,
-        )?;
+    let (dial_ip, dial_port, dial_jump) = tokio::task::block_in_place(|| {
+        wireguard::resolve_first_hop(&app, &state.wireguard, &ip, port, proxy_jump.as_deref(), None)
+    })?;
 
-        let conn = SshConnection::new(&dial_ip, &user, dial_port, password.as_deref(), private_key.as_deref(), dial_jump.as_deref(), &app, &session_id)?;
-        let fingerprint = conn.host_key_fingerprint.clone().unwrap_or_default();
-
-        let session = state.ensure_session(&session_id);
-        let mut guard = lock_session(&session);
-        *guard = Some(conn);
-        drop(guard);
-
-        let exec_conn = SshExecConn::connect(&dial_ip, &user, dial_port, password.as_deref(), private_key.as_deref(), dial_jump.as_deref(), &app, &session_id, None)?;
-        let exec = state.ensure_exec_conn(&session_id);
-        *lock_exec(&exec) = Some(exec_conn);
-        spawn_exec_keepalive_thread(exec);
-
-        spawn_read_thread(session_id, session, app);
-        Ok(fingerprint)
-    })
+    let dial = SessionDial {
+        ip: dial_ip,
+        port: dial_port,
+        user,
+        password,
+        private_key,
+        jump: dial_jump,
+        remote_os: None,
+        sudo_password: None,
+    };
+    let (fingerprint, _os) = open_session(&state, &app, &session_id, &dial, primary != Some(false)).await?;
+    Ok(fingerprint)
 }
 
 #[tauri::command]
@@ -410,59 +446,30 @@ fn forget_known_host(app: AppHandle, host: String, port: u16) -> Result<(), Stri
 
 #[tauri::command]
 fn send_ssh_input(state: State<'_, AppState>, session_id: String, input: String) -> Result<(), String> {
-    let session = state.get_session(&session_id).ok_or("No session found")?;
-    let mut guard = lock_session(&session);
-    if let Some(conn) = guard.as_mut() {
-        conn.send_input(&input)
-    } else {
-        Err("No active SSH session".into())
-    }
+    let pty = state.get_russh_pty(&session_id).ok_or("No session found")?;
+    pty.send_input(&input)
 }
 
 #[tauri::command]
 fn close_ssh_session(state: State<'_, AppState>, session_id: String) {
-    state.close_session(&session_id);
-    state.close_exec_conn(&session_id);
+    state.close_russh_pty(&session_id);
+    state.close_conn(&session_id);
 }
 
 /// Full teardown for logout: drop every SSH session (main terminal *and* every
-/// TermHub pane), every exec connection, every log stream and every tunnel, plus
+/// TermHub pane), every connection, every log stream and every tunnel, plus
 /// any pending prompt channels. Closing only the main session left background
 /// readers and forwards attached to the previous host, so output from the old
 /// server kept arriving after connecting to a new one.
 #[tauri::command]
 fn disconnect_all(state: State<'_, AppState>) {
-    let sessions: Vec<SharedSession> = {
-        let mut guard = state.sessions.lock().unwrap_or_else(|p| p.into_inner());
-        guard.drain().map(|(_, s)| s).collect()
-    };
-    for session in sessions {
-        *lock_session(&session) = None;
-    }
-
-    let execs: Vec<SharedExecConn> = {
-        let mut guard = state.exec_conns.lock().unwrap_or_else(|p| p.into_inner());
-        guard.drain().map(|(_, c)| c).collect()
-    };
-    for exec in execs {
-        *lock_exec(&exec) = None;
-    }
-
-    {
-        let mut streams = state.log_streams.lock().unwrap_or_else(|p| p.into_inner());
-        for (_, handle) in streams.drain() {
-            handle.stop_flag.store(true, std::sync::atomic::Ordering::Relaxed);
-            let mut ch = handle.channel.lock().unwrap_or_else(|p| p.into_inner());
-            *ch = None;
-        }
-    }
-
-    {
-        let mut tunnels = state.tunnels.lock().unwrap_or_else(|p| p.into_inner());
-        for (_, tunnel) in tunnels.drain() {
-            tunnel.stop_flag.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-    }
+    // Dropping each RusshPtySession drops its input_tx, which is what stops
+    // that session's reader/writer task — see close_russh_pty's doc comment.
+    state.russh_ptys.lock().unwrap_or_else(|p| p.into_inner()).clear();
+    state.conns.lock().unwrap_or_else(|p| p.into_inner()).clear();
+    // Dropping each value stops it.
+    state.log_streams.lock().unwrap_or_else(|p| p.into_inner()).clear();
+    state.russh_tunnels.lock().unwrap_or_else(|p| p.into_inner()).clear();
 
     // Dropping the senders wakes anything blocked on a prompt so a half-finished
     // handshake can't resolve against the next connection's session id.
@@ -473,25 +480,17 @@ fn disconnect_all(state: State<'_, AppState>) {
 
 #[tauri::command]
 fn resize_terminal(state: State<'_, AppState>, session_id: String, cols: u32, rows: u32) -> Result<(), String> {
-    if let Some(session) = state.get_session(&session_id) {
-        let mut guard = lock_session(&session);
-        if let Some(conn) = guard.as_mut() {
-            conn.resize(cols, rows)?;
-        }
+    if let Some(pty) = state.get_russh_pty(&session_id) {
+        pty.resize(cols, rows)?;
     }
     Ok(())
 }
 
 #[tauri::command]
 async fn exec_ssh_command(state: State<'_, AppState>, session_id: String, command: String) -> Result<String, String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
-    tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        guard.as_ref().ok_or_else(|| "No active exec session".to_string())
-            // Auto-fallback: run as the login user, transparently escalating to
-            // sudo only when the command fails for lack of privileges.
-            .and_then(|conn| conn.exec_command_auto(&command))
-    })
+    // Auto-fallback: run as the login user, transparently escalating to sudo
+    // only when the command fails for lack of privileges.
+    conn_for(&state, &session_id)?.exec_command_auto(&command).await
 }
 
 /// Always-elevate variant of `exec_ssh_command`. Runs the command through the
@@ -501,18 +500,20 @@ async fn exec_ssh_command(state: State<'_, AppState>, session_id: String, comman
 /// normal user (e.g. `ss -tlnp` without process names).
 #[tauri::command]
 async fn exec_ssh_command_sudo(state: State<'_, AppState>, session_id: String, command: String) -> Result<String, String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
-    tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        guard.as_ref().ok_or_else(|| "No active exec session".to_string())
-            .and_then(|conn| conn.exec_command_sudo(&command))
-    })
+    conn_for(&state, &session_id)?.exec_command_sudo(&command).await
 }
 
-
-/* =========================
-   FLEET COMMANDS
-   ========================= */
+/// Round-trip SSH latency for a session: one real round trip on a dedicated
+/// channel that nothing else touches. `None` when there is no connection or
+/// the probe channel is busy, which the TopBar reads as "keep the last
+/// reading".
+#[tauri::command]
+async fn get_connection_latency(state: State<'_, AppState>, session_id: String) -> Result<Option<u64>, String> {
+    match state.get_conn(&session_id) {
+        Some(conn) => conn.latency().await,
+        None => Ok(None),
+    }
+}
 
 /* =========================
    SFTP COMMANDS
@@ -520,182 +521,92 @@ async fn exec_ssh_command_sudo(state: State<'_, AppState>, session_id: String, c
 
 #[tauri::command]
 async fn sftp_list(state: State<'_, AppState>, session_id: String, path: String) -> Result<Vec<ssh_client::FileNode>, String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
-    tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        guard.as_ref().ok_or_else(|| "No active exec session".to_string())
-            .and_then(|conn| conn.sftp_list(&path))
-    })
+    conn_for(&state, &session_id)?.sftp_list(&path).await
 }
 
 #[tauri::command]
 async fn sftp_search(state: State<'_, AppState>, session_id: String, path: String, query: String) -> Result<Vec<ssh_client::FileNode>, String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
-    tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        guard.as_ref().ok_or_else(|| "No active exec session".to_string())
-            .and_then(|conn| conn.sftp_search(&path, &query))
-    })
+    conn_for(&state, &session_id)?.sftp_search(&path, &query).await
 }
 
 #[tauri::command]
 async fn sftp_read(state: State<'_, AppState>, session_id: String, path: String) -> Result<Vec<u8>, String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
-    tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        guard.as_ref().ok_or_else(|| "No active exec session".to_string())
-            .and_then(|conn| conn.sftp_read(&path))
-    })
+    conn_for(&state, &session_id)?.sftp_read(&path).await
 }
 
 #[tauri::command]
 async fn sftp_write(state: State<'_, AppState>, session_id: String, path: String, content: Vec<u8>) -> Result<(), String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
-    tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        guard.as_ref().ok_or_else(|| "No active exec session".to_string())
-            .and_then(|conn| conn.sftp_write(&path, &content))
-    })
+    conn_for(&state, &session_id)?.sftp_write(&path, &content).await
 }
 
 #[tauri::command]
 async fn sftp_write_sudo(state: State<'_, AppState>, session_id: String, path: String, content: Vec<u8>) -> Result<(), String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
-    tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        guard.as_ref().ok_or_else(|| "No active exec session".to_string())
-            .and_then(|conn| conn.sftp_write_sudo(&path, &content))
-    })
+    conn_for(&state, &session_id)?.sftp_write_sudo(&path, &content).await
 }
 
 #[tauri::command]
 async fn sftp_upload(app: tauri::AppHandle, state: State<'_, AppState>, session_id: String, local_path: String, remote_path: String) -> Result<(), String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
-    tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        guard.as_ref().ok_or_else(|| "No active exec session".to_string())
-            .and_then(|conn| conn.sftp_upload(&app, &local_path, &remote_path))
-    })
+    conn_for(&state, &session_id)?.sftp_upload(&app, &local_path, &remote_path).await
 }
 
 #[tauri::command]
 async fn sftp_upload_sudo(app: tauri::AppHandle, state: State<'_, AppState>, session_id: String, local_path: String, remote_path: String) -> Result<(), String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
-    tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        guard.as_ref().ok_or_else(|| "No active exec session".to_string())
-            .and_then(|conn| conn.sftp_upload_sudo(&app, &local_path, &remote_path))
-    })
+    conn_for(&state, &session_id)?.sftp_upload_sudo(&app, &local_path, &remote_path).await
 }
 
 #[tauri::command]
 async fn sftp_download(app: tauri::AppHandle, state: State<'_, AppState>, session_id: String, remote_path: String, local_path: String) -> Result<(), String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
-    tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        guard.as_ref().ok_or_else(|| "No active exec session".to_string())
-            .and_then(|conn| conn.sftp_download(&app, &remote_path, &local_path))
-    })
+    conn_for(&state, &session_id)?.sftp_download(&app, &remote_path, &local_path).await
 }
 
 #[tauri::command]
 async fn sftp_create_dir(state: State<'_, AppState>, session_id: String, path: String) -> Result<(), String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
-    tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        guard.as_ref().ok_or_else(|| "No active exec session".to_string())
-            .and_then(|conn| conn.sftp_create_dir(&path))
-    })
+    conn_for(&state, &session_id)?.sftp_create_dir(&path).await
 }
 
 #[tauri::command]
 async fn sftp_create_file(state: State<'_, AppState>, session_id: String, path: String) -> Result<(), String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
-    tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        guard.as_ref().ok_or_else(|| "No active exec session".to_string())
-            .and_then(|conn| conn.sftp_create_file(&path))
-    })
+    conn_for(&state, &session_id)?.sftp_create_file(&path).await
 }
 
 #[tauri::command]
 async fn sftp_delete(state: State<'_, AppState>, session_id: String, path: String, is_dir: bool) -> Result<(), String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
-    tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        guard.as_ref().ok_or_else(|| "No active exec session".to_string())
-            .and_then(|conn| conn.sftp_delete(&path, is_dir))
-    })
+    conn_for(&state, &session_id)?.sftp_delete(&path, is_dir).await
 }
 
 #[tauri::command]
 async fn sftp_delete_sudo(state: State<'_, AppState>, session_id: String, path: String, is_dir: bool) -> Result<(), String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
-    tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        guard.as_ref().ok_or_else(|| "No active exec session".to_string())
-            .and_then(|conn| conn.sftp_delete_sudo(&path, is_dir))
-    })
+    conn_for(&state, &session_id)?.sftp_delete_sudo(&path, is_dir).await
 }
 
 #[tauri::command]
 async fn get_remote_user_info(state: State<'_, AppState>, session_id: String) -> Result<String, String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
-    tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        guard.as_ref().ok_or_else(|| "No active exec session".to_string())
-            .and_then(|conn| conn.get_user_info())
-    })
+    conn_for(&state, &session_id)?.get_user_info().await
 }
 
 #[tauri::command]
 async fn sftp_get_permissions(state: State<'_, AppState>, session_id: String, path: String) -> Result<String, String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
-    tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        guard.as_ref().ok_or_else(|| "No active exec session".to_string())
-            .and_then(|conn| conn.sftp_get_permissions(&path))
-    })
+    conn_for(&state, &session_id)?.sftp_get_permissions(&path).await
 }
 
 #[tauri::command]
 async fn upgrade_remote_access(state: State<'_, AppState>, session_id: String, path: String, action: String) -> Result<String, String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
-    tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        guard.as_ref().ok_or_else(|| "No active exec session".to_string())
-            .and_then(|conn| conn.upgrade_access(&path, &action))
-    })
+    conn_for(&state, &session_id)?.upgrade_access(&path, &action).await
 }
 
 #[tauri::command]
 async fn sftp_rename(state: State<'_, AppState>, session_id: String, old_path: String, new_path: String) -> Result<(), String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
-    tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        guard.as_ref().ok_or_else(|| "No active exec session".to_string())
-            .and_then(|conn| conn.sftp_rename(&old_path, &new_path))
-    })
+    conn_for(&state, &session_id)?.sftp_rename(&old_path, &new_path).await
 }
 
 #[tauri::command]
 async fn sftp_zip(state: State<'_, AppState>, session_id: String, src: String, dest: String) -> Result<String, String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
-    tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        guard.as_ref().ok_or_else(|| "No active exec session".to_string())
-            .and_then(|conn| conn.exec_zip(&src, &dest))
-    })
+    conn_for(&state, &session_id)?.exec_zip(&src, &dest).await
 }
 
 #[tauri::command]
 async fn sftp_unzip(state: State<'_, AppState>, session_id: String, src: String, dest: String) -> Result<String, String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
-    tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        guard.as_ref().ok_or_else(|| "No active exec session".to_string())
-            .and_then(|conn| conn.exec_unzip(&src, &dest))
-    })
+    conn_for(&state, &session_id)?.exec_unzip(&src, &dest).await
 }
 
 #[tauri::command]
@@ -703,17 +614,10 @@ async fn check_path_exists(state: State<'_, AppState>, session_id: Option<String
     if mode == "local" {
         return Ok(std::path::Path::new(&path).exists());
     }
-    Ok(tokio::task::block_in_place(|| {
-        if let Some(sid) = session_id {
-            if let Some(exec) = state.get_exec_conn(&sid) {
-                let guard = lock_exec(&exec);
-                if let Some(conn) = guard.as_ref() {
-                    return conn.sftp_exists(&path);
-                }
-            }
-        }
-        false
-    }))
+    match session_id.and_then(|sid| state.get_conn(&sid)) {
+        Some(conn) => Ok(conn.sftp_exists(&path).await),
+        None => Ok(false),
+    }
 }
 
 /* =========================
@@ -1089,15 +993,20 @@ fn import_ssh_profiles(app: AppHandle, entries: Vec<ssh_config::parser::SshConfi
    OS-SPECIFIC COMMANDS (Milestone 3)
    ========================= */
 
+/// `os_support`'s probes take a synchronous "run this command" callback. This
+/// is that callback over a connection: it runs each command to completion on
+/// the runtime. Only call it from inside `tokio::task::block_in_place`.
+fn blocking_exec(conn: &RusshExecConn) -> impl Fn(&str) -> Result<String, String> + '_ {
+    let rt = tokio::runtime::Handle::current();
+    move |cmd| rt.block_on(conn.exec_command(cmd))
+}
+
 #[tauri::command]
 async fn get_system_metadata(state: State<'_, AppState>, session_id: String) -> Result<serde_json::Value, String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
+    let conn = conn_for(&state, &session_id)?;
     tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        let conn = guard.as_ref().ok_or_else(|| "No active exec session".to_string())?;
-        
         // Detect package manager
-        let manager = os_support::detect_package_manager(|cmd| conn.exec_command(cmd));
+        let manager = os_support::detect_package_manager(blocking_exec(&conn));
         let manager_name = manager.as_ref().map(|m| m.name().to_string()).unwrap_or_else(|| "Unknown".to_string());
         let has_manager = manager.is_some();
 
@@ -1110,50 +1019,35 @@ async fn get_system_metadata(state: State<'_, AppState>, session_id: String) -> 
 
 #[tauri::command]
 async fn get_package_updates(state: State<'_, AppState>, session_id: String) -> Result<Vec<os_support::PackageInfo>, String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
-    tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        let conn = guard.as_ref().ok_or_else(|| "No active exec session".to_string())?;
-        
-        let manager = os_support::detect_package_manager(|cmd| conn.exec_command(cmd))
-            .ok_or_else(|| "No supported package manager detected on this host".to_string())?;
+    let conn = conn_for(&state, &session_id)?;
+    let manager = tokio::task::block_in_place(|| os_support::detect_package_manager(blocking_exec(&conn)))
+        .ok_or_else(|| "No supported package manager detected on this host".to_string())?;
 
-        // 1. Refresh
-        let _ = conn.exec_command(manager.update_cmd());
-        
-        // 2. List
-        let output = conn.exec_command(manager.list_upgradable_cmd())?;
-        
-        // 3. Parse
-        Ok(manager.parse_upgradable(&output))
-    })
+    // 1. Refresh
+    let _ = conn.exec_command(manager.update_cmd()).await;
+
+    // 2. List
+    let output = conn.exec_command(manager.list_upgradable_cmd()).await?;
+
+    // 3. Parse
+    Ok(manager.parse_upgradable(&output))
 }
 
 #[tauri::command]
 async fn perform_package_upgrade(state: State<'_, AppState>, session_id: String) -> Result<String, String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
-    tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        let conn = guard.as_ref().ok_or_else(|| "No active exec session".to_string())?;
-        
-        let manager = os_support::detect_package_manager(|cmd| conn.exec_command(cmd))
-            .ok_or_else(|| "No supported package manager detected on this host".to_string())?;
+    let conn = conn_for(&state, &session_id)?;
+    let manager = tokio::task::block_in_place(|| os_support::detect_package_manager(blocking_exec(&conn)))
+        .ok_or_else(|| "No supported package manager detected on this host".to_string())?;
 
-        conn.exec_command(manager.upgrade_cmd())
-    })
+    conn.exec_command(manager.upgrade_cmd()).await
 }
 
 #[tauri::command]
 async fn get_standard_metrics(state: State<'_, AppState>, session_id: String) -> Result<os_support::SystemMetrics, String> {
-    let exec = state.get_exec_conn(&session_id).ok_or("No exec session found")?;
-    tokio::task::block_in_place(|| {
-        let guard = lock_exec(&exec);
-        let conn = guard.as_ref().ok_or_else(|| "No active exec session".to_string())?;
-        
-        let monitor = os_support::get_monitor(conn.remote_os);
-        let output = conn.exec_command(&monitor.gather_stats_cmd())?;
-        monitor.parse_stats(&output)
-    })
+    let conn = conn_for(&state, &session_id)?;
+    let monitor = os_support::get_monitor(conn.remote_os);
+    let output = conn.exec_command(&monitor.gather_stats_cmd()).await?;
+    monitor.parse_stats(&output)
 }
 
 /* =========================
@@ -1178,101 +1072,118 @@ async fn start_log_stream(
     // Determine OS and root-ness from the existing session if possible. On a
     // non-root Unix login most system logs (journalctl, /var/log/*) are only
     // readable by root, so we transparently elevate the stream command.
-    let (remote_os, is_root) = state.get_exec_conn(&session_id)
-        .and_then(|exec| {
-            let guard = lock_exec(&exec);
-            guard.as_ref().map(|c| (c.remote_os, c.is_root))
-        })
+    let session_conn = state.get_conn(&session_id);
+    let (remote_os, is_root) = session_conn
+        .as_ref()
+        .map(|c| (c.remote_os, c.is_root))
         .unwrap_or((ssh_client::RemoteOs::Linux, false));
 
-    tokio::task::block_in_place(|| {
+    let command = if log_path == "__journalctl__" {
+        match remote_os {
+            ssh_client::RemoteOs::Darwin => "log stream --style syslog".to_string(),
+            ssh_client::RemoteOs::Windows => "powershell -NoProfile -Command \"Get-WinEvent -LogName System -MaxEvents 50\"".to_string(),
+            _ => "journalctl -f --no-pager 2>/dev/null || echo 'journalctl not available'".to_string(),
+        }
+    } else {
+        match remote_os {
+            ssh_client::RemoteOs::Windows => format!("powershell -NoProfile -Command \"Get-Content -Path {} -Wait -Tail 20\"", ssh_client::ps_escape(&log_path)),
+            _ => format!("tail -f {} 2>/dev/null || echo 'Cannot stream'", log_path),
+        }
+    };
+
+    // Elevate log streaming on a non-root Unix login. Windows has no sudo
+    // model, so never elevate there.
+    let elevate = !is_root && remote_os != ssh_client::RemoteOs::Windows;
+
+    // A caller that names no host streams from the session's own.
+    let (conn, sudo_pw) = if ip.is_empty() && profile_id.is_none() {
+        (session_conn.ok_or("No exec session found")?, None)
+    } else {
         // When streaming from a saved profile, resolve credentials server-side
         // — profile connections never expose the keyring password to the UI,
         // so a password/private_key passed in from the frontend for a profile
         // session is always empty and would fail auth.
-        let (ip, user, port, password, private_key, proxy_jump, wg_mode, sudo_pw) = if let Some(pid) = &profile_id {
-            let mgr = ProfileManager::new(&app);
-            let profiles = mgr.load()?;
-            let profile = profiles.iter().find(|p| &p.id == pid).cloned()
-                .ok_or_else(|| "Profile not found".to_string())?;
-            let key_user = format!("profile:{}", profile.id);
-            let pw = profile_manager::get_password("servera", &key_user).ok();
-            let sudo_pw = profile_manager::get_password("servera-sudo", &key_user).ok();
-            (profile.ip, profile.user, profile.port, pw, profile.private_key_path, profile.proxy_jump, profile.wg_mode, sudo_pw)
-        } else {
-            (ip, user, port, password, private_key, proxy_jump, None, None)
-        };
+        let (dial, sudo_pw) = tokio::task::block_in_place(|| -> Result<(SessionDial, Option<String>), String> {
+            let (ip, user, port, password, private_key, proxy_jump, wg_mode, sudo_pw) = if let Some(pid) = &profile_id {
+                let mgr = ProfileManager::new(&app);
+                let profiles = mgr.load()?;
+                let profile = profiles.iter().find(|p| &p.id == pid).cloned()
+                    .ok_or_else(|| "Profile not found".to_string())?;
+                let key_user = format!("profile:{}", profile.id);
+                let pw = profile_manager::get_password("servera", &key_user).ok();
+                let sudo_pw = profile_manager::get_password("servera-sudo", &key_user).ok();
+                (profile.ip, profile.user, profile.port, pw, profile.private_key_path, profile.proxy_jump, profile.wg_mode, sudo_pw)
+            } else {
+                (ip, user, port, password, private_key, proxy_jump, None, None)
+            };
 
-        let (dial_ip, dial_port, dial_jump) = wireguard::resolve_first_hop(
-            &app, &state.wireguard, &ip, port, proxy_jump.as_deref(), wg_mode.as_deref(),
-        )?;
+            let (dial_ip, dial_port, dial_jump) = wireguard::resolve_first_hop(
+                &app, &state.wireguard, &ip, port, proxy_jump.as_deref(), wg_mode.as_deref(),
+            )?;
+            let dial = SessionDial {
+                ip: dial_ip,
+                port: dial_port,
+                user,
+                password,
+                private_key,
+                jump: dial_jump,
+                remote_os: None,
+                sudo_password: None,
+            };
+            Ok((dial, sudo_pw))
+        })?;
 
-        let command = if log_path == "__journalctl__" {
-            match remote_os {
-                ssh_client::RemoteOs::Darwin => "log stream --style syslog".to_string(),
-                ssh_client::RemoteOs::Windows => "powershell -NoProfile -Command \"Get-WinEvent -LogName System -MaxEvents 50\"".to_string(),
-                _ => "journalctl -f --no-pager 2>/dev/null || echo 'journalctl not available'".to_string(),
+        // The stream rides the session's connection when that is to the host
+        // asked for, and a connection of its own otherwise.
+        let conn = match session_conn.filter(|c| c.dial_matches(&dial.ip, dial.port, &dial.user)) {
+            Some(c) => c,
+            None => {
+                let target = DialTarget {
+                    ip: &dial.ip,
+                    port: dial.port,
+                    user: &dial.user,
+                    password: dial.password.as_deref(),
+                    private_key: dial.private_key.as_deref(),
+                    proxy_jump: dial.jump.as_deref(),
+                };
+                RusshExecConn::dial(&target, &app, &session_id, Some(remote_os), false).await?
             }
-        } else {
-            match remote_os {
-                ssh_client::RemoteOs::Windows => format!("powershell -NoProfile -Command \"Get-Content -Path {} -Wait -Tail 20\"", ssh_client::ps_escape(&log_path)),
-                _ => format!("tail -f {} 2>/dev/null || echo 'Cannot stream'", log_path),
-            }
         };
+        (conn, sudo_pw)
+    };
 
-        // Elevate log streaming on a non-root Unix login. Windows has no sudo
-        // model, so never elevate there.
-        let elevate = !is_root && remote_os != ssh_client::RemoteOs::Windows;
-
-        let (session, channel) = ssh_client::open_stream_channel(
-            &dial_ip, &user, dial_port,
-            password.as_deref(),
-            private_key.as_deref(),
-            dial_jump.as_deref(),
-            &command,
-            &app,
-            &session_id,
-            elevate,
-            sudo_pw.as_deref(),
-        )?;
-
-        let stop_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let shared_channel: SharedChannel = Arc::new(Mutex::new(Some(channel)));
-
-        // Drop the registry entry once the reader stops. A stream that ends on
-        // its own — rotated file, removed path, a container that exits — only
-        // flipped a flag in the UI, and the frontend never called
-        // stop_log_stream for it, so the handle stayed in the map holding an
-        // entire SSH session open until logout. One leaked connection per
-        // finished stream.
-        let cleanup_app = app.clone();
-        let cleanup_id = stream_id.clone();
-        spawn_log_reader(stream_id.clone(), shared_channel.clone(), stop_flag.clone(), app, move || {
+    // Drop the registry entry once the stream ends. A stream that ends on its
+    // own — rotated file, removed path, a container that exits — only flips a
+    // flag in the UI, which never calls stop_log_stream for it.
+    //
+    // A short-lived command can end before its handle is registered below, when
+    // there is nothing yet to remove. `ended` lets the registering side see that
+    // and drop the entry it just made, instead of leaving a dead one behind.
+    let ended = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cleanup_app = app.clone();
+    let cleanup_id = stream_id.clone();
+    let cleanup_ended = ended.clone();
+    let stream = conn
+        .open_log_stream(app, stream_id.clone(), &command, elevate, sudo_pw.as_deref(), move || {
+            cleanup_ended.store(true, std::sync::atomic::Ordering::SeqCst);
             let state = cleanup_app.state::<AppState>();
             let mut streams = state.log_streams.lock().unwrap_or_else(|p| p.into_inner());
             streams.remove(&cleanup_id);
-        });
+        })
+        .await?;
 
-        let handle = LogStreamHandle {
-            session,
-            channel: shared_channel,
-            stop_flag,
-        };
-
-        let mut streams = state.log_streams.lock().unwrap_or_else(|p| p.into_inner());
-        streams.insert(stream_id, handle);
-        Ok(())
-    })
+    let mut streams = state.log_streams.lock().unwrap_or_else(|p| p.into_inner());
+    streams.insert(stream_id.clone(), stream);
+    if ended.load(std::sync::atomic::Ordering::SeqCst) {
+        streams.remove(&stream_id);
+    }
+    Ok(())
 }
 
 #[tauri::command]
 fn stop_log_stream(state: State<'_, AppState>, stream_id: String) {
-    let mut streams = state.log_streams.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some(handle) = streams.remove(&stream_id) {
-        handle.stop_flag.store(true, std::sync::atomic::Ordering::Relaxed);
-        let mut ch = handle.channel.lock().unwrap_or_else(|p| p.into_inner());
-        *ch = None;
-    }
+    // Dropping the handle ends the stream's task, which closes its channel.
+    state.log_streams.lock().unwrap_or_else(|p| p.into_inner()).remove(&stream_id);
 }
 
 /* =========================
@@ -1286,6 +1197,18 @@ struct TunnelInfo {
     local_port: u16,
     remote_host: String,
     remote_port: u16,
+}
+
+impl TunnelInfo {
+    fn of(id: &str, t: &russh_tunnel::RusshTunnel) -> Self {
+        Self {
+            id: id.to_string(),
+            tunnel_type: t.tunnel_type.clone(),
+            local_port: t.local_port,
+            remote_host: t.remote_host.clone(),
+            remote_port: t.remote_port,
+        }
+    }
 }
 
 #[tauri::command]
@@ -1306,7 +1229,7 @@ async fn create_tunnel(
     proxy_jump: Option<String>,
     profile_id: Option<String>,
 ) -> Result<TunnelInfo, String> {
-    tokio::task::block_in_place(|| {
+    let dial = tokio::task::block_in_place(|| -> Result<SessionDial, String> {
         // When opening a tunnel for a saved profile, resolve credentials
         // server-side rather than trusting whatever the frontend has in
         // memory — profile connections never expose the keyring password
@@ -1327,71 +1250,75 @@ async fn create_tunnel(
         let (dial_ip, dial_port, dial_jump) = wireguard::resolve_first_hop(
             &app, &state.wireguard, &ip, port, proxy_jump.as_deref(), wg_mode.as_deref(),
         )?;
+        Ok(SessionDial {
+            ip: dial_ip,
+            port: dial_port,
+            user,
+            password,
+            private_key,
+            jump: dial_jump,
+            remote_os: None,
+            sudo_password: None,
+        })
+    })?;
 
-        let tunnel = match tunnel_type.as_str() {
-            "local" => {
-                let rh = remote_host.as_deref().unwrap_or("127.0.0.1");
-                let rp = remote_port.unwrap_or(80);
-                ssh_client::start_local_forward(
-                    &dial_ip, &user, dial_port,
-                    password.as_deref(), private_key.as_deref(), dial_jump.as_deref(),
-                    local_port, rh, rp, &app, &session_id,
-                )?
-            }
-            "dynamic" => {
-                ssh_client::start_dynamic_forward(
-                    &dial_ip, &user, dial_port,
-                    password.as_deref(), private_key.as_deref(), dial_jump.as_deref(),
-                    local_port, &app, &session_id,
-                )?
-            }
-            "remote" => {
-                let lh = remote_host.as_deref().unwrap_or("127.0.0.1");
-                let lp = remote_port.unwrap_or(80);
-                ssh_client::start_remote_forward(
-                    &dial_ip, &user, dial_port,
-                    password.as_deref(), private_key.as_deref(), dial_jump.as_deref(),
-                    local_port, lh, lp, &app, &session_id,
-                )?
-            }
-            _ => return Err(format!("Unknown tunnel type: {}", tunnel_type)),
-        };
+    // A tunnel is more channels on a connection. If this session already has
+    // one to the target, use it; `dial_matches` guards against reusing it for
+    // a different host, since `session_id` alone doesn't guarantee the
+    // caller's ip/user/port agree with what that connection dialed. Otherwise
+    // (a saved gateway tunnel has no session of its own) dial one for the
+    // tunnel, which the tunnel then keeps alive.
+    let conn = match state.get_conn(&session_id).filter(|c| c.dial_matches(&dial.ip, dial.port, &dial.user)) {
+        Some(conn) => conn,
+        None => {
+            let target = DialTarget {
+                ip: &dial.ip,
+                port: dial.port,
+                user: &dial.user,
+                password: dial.password.as_deref(),
+                private_key: dial.private_key.as_deref(),
+                proxy_jump: dial.jump.as_deref(),
+            };
+            RusshExecConn::dial(&target, &app, &session_id, None, false).await?
+        }
+    };
 
-        let info = TunnelInfo {
-            id: tunnel_id.clone(),
-            tunnel_type: tunnel.tunnel_type.clone(),
-            local_port: tunnel.local_port,
-            remote_host: tunnel.remote_host.clone(),
-            remote_port: tunnel.remote_port,
-        };
+    let (handle, remote_forwards, owner) = conn.tunnel_handle();
+    let started = match tunnel_type.as_str() {
+        "local" => {
+            let rh = remote_host.as_deref().unwrap_or("127.0.0.1");
+            let rp = remote_port.unwrap_or(80);
+            russh_tunnel::start_local_forward(handle, local_port, rh, rp).await
+        }
+        "dynamic" => russh_tunnel::start_dynamic_forward(handle, local_port).await,
+        "remote" => {
+            let lh = remote_host.as_deref().unwrap_or("127.0.0.1");
+            let lp = remote_port.unwrap_or(80);
+            russh_tunnel::start_remote_forward(handle, remote_forwards, local_port, lh, lp).await
+        }
+        other => return Err(format!("Unknown tunnel type: {}", other)),
+    };
+    let mut tunnel = started.map_err(|e| e.to_string())?;
+    tunnel.keep_alive(owner);
 
-        let mut tunnels = state.tunnels.lock().unwrap_or_else(|p| p.into_inner());
-        tunnels.insert(tunnel_id, tunnel);
-        Ok(info)
-    })
+    let info = TunnelInfo::of(&tunnel_id, &tunnel);
+    state.russh_tunnels.lock().unwrap_or_else(|p| p.into_inner()).insert(tunnel_id, tunnel);
+    Ok(info)
 }
 
 #[tauri::command]
 fn close_tunnel(state: State<'_, AppState>, tunnel_id: String) -> Result<(), String> {
-    let mut tunnels = state.tunnels.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some(tunnel) = tunnels.remove(&tunnel_id) {
-        tunnel.stop_flag.store(true, std::sync::atomic::Ordering::Relaxed);
-        Ok(())
-    } else {
-        Err("Tunnel not found".into())
+    // Dropping the tunnel stops it — see RusshTunnel's Drop impl.
+    match state.russh_tunnels.lock().unwrap_or_else(|p| p.into_inner()).remove(&tunnel_id) {
+        Some(_) => Ok(()),
+        None => Err("Tunnel not found".into()),
     }
 }
 
 #[tauri::command]
 fn get_active_tunnels(state: State<'_, AppState>) -> Vec<TunnelInfo> {
-    let tunnels = state.tunnels.lock().unwrap_or_else(|p| p.into_inner());
-    let mut infos: Vec<TunnelInfo> = tunnels.iter().map(|(id, t)| TunnelInfo {
-        id: id.clone(),
-        tunnel_type: t.tunnel_type.clone(),
-        local_port: t.local_port,
-        remote_host: t.remote_host.clone(),
-        remote_port: t.remote_port,
-    }).collect();
+    let tunnels = state.russh_tunnels.lock().unwrap_or_else(|p| p.into_inner());
+    let mut infos: Vec<TunnelInfo> = tunnels.iter().map(|(id, t)| TunnelInfo::of(id, t)).collect();
     drop(tunnels);
 
     // The WireGuard gateway shows up as a synthetic tunnel; the id embeds the
@@ -1412,12 +1339,8 @@ fn get_active_tunnels(state: State<'_, AppState>) -> Vec<TunnelInfo> {
 
 #[tauri::command]
 async fn stop_all_tunnels(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    {
-        let mut tunnels = state.tunnels.lock().unwrap_or_else(|p| p.into_inner());
-        for (_, tunnel) in tunnels.drain() {
-            tunnel.stop_flag.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-    }
+    // Dropping each value stops it — see RusshTunnel's Drop impl.
+    state.russh_tunnels.lock().unwrap_or_else(|p| p.into_inner()).clear();
     wireguard::stop_gateway(&app, &state.wireguard);
     Ok(())
 }
@@ -1601,6 +1524,72 @@ struct FleetResult {
     duration_ms: u64,
 }
 
+/// Run `cmd` on one profile's host over a connection dialed just for it.
+async fn fleet_run_one(app: AppHandle, profile: Profile, cmd: String) -> FleetResult {
+    let start = std::time::Instant::now();
+    let profile_name = if profile.name.is_empty() {
+        format!("{}@{}", profile.user, profile.ip)
+    } else {
+        profile.name.clone()
+    };
+    let host = format!("{}@{}:{}", profile.user, profile.ip, profile.port);
+    let failed = |output: String| FleetResult {
+        profile_id: profile.id.clone(),
+        profile_name: profile_name.clone(),
+        host: host.clone(),
+        output,
+        success: false,
+        duration_ms: start.elapsed().as_millis() as u64,
+    };
+
+    let key_user = format!("profile:{}", profile.id);
+    let password = profile_manager::get_password("servera", &key_user).ok();
+
+    let state = app.state::<AppState>();
+    let (dial_ip, dial_port, dial_jump) = match tokio::task::block_in_place(|| {
+        wireguard::resolve_first_hop(
+            &app,
+            &state.wireguard,
+            &profile.ip,
+            profile.port,
+            profile.proxy_jump.as_deref(),
+            profile.wg_mode.as_deref(),
+        )
+    }) {
+        Ok(resolved) => resolved,
+        Err(e) => return failed(format!("Connection failed: {}", e)),
+    };
+
+    let session_id = format!("fleet-{}", uuid::Uuid::new_v4());
+    let target = DialTarget {
+        ip: &dial_ip,
+        port: dial_port,
+        user: &profile.user,
+        password: password.as_deref(),
+        private_key: profile.private_key_path.as_deref(),
+        proxy_jump: dial_jump.as_deref(),
+    };
+    let conn = match RusshExecConn::dial(&target, &app, &session_id, None, false).await {
+        Ok(conn) => conn,
+        Err(e) => return failed(format!("Connection failed: {}", e)),
+    };
+
+    // Report the real command outcome instead of a blanket success — a
+    // command that failed on a host now shows red.
+    let (output, success) = match conn.exec_command(&cmd).await {
+        Ok(out) => (out, true),
+        Err(e) => (e, false),
+    };
+    FleetResult {
+        profile_id: profile.id.clone(),
+        profile_name,
+        host,
+        output,
+        success,
+        duration_ms: start.elapsed().as_millis() as u64,
+    }
+}
+
 #[tauri::command]
 async fn fleet_run_command(
     app: AppHandle,
@@ -1617,76 +1606,16 @@ async fn fleet_run_command(
         let cmd = command.clone();
         let app_clone = app.clone();
 
-        handles.push(tokio::task::spawn_blocking(move || {
-            let profile = match profile {
-                Some(p) => p,
-                None => return FleetResult {
+        handles.push(tokio::spawn(async move {
+            match profile {
+                Some(profile) => fleet_run_one(app_clone, profile, cmd).await,
+                None => FleetResult {
                     profile_id: pid,
                     profile_name: "Unknown".into(),
                     host: "".into(),
                     output: "Profile not found".into(),
                     success: false,
                     duration_ms: 0,
-                },
-            };
-
-            let key_user = format!("profile:{}", profile.id);
-            let password = profile_manager::get_password("servera", &key_user).ok();
-            let start = std::time::Instant::now();
-
-            let state = app_clone.state::<AppState>();
-            let (dial_ip, dial_port, dial_jump) = match wireguard::resolve_first_hop(
-                &app_clone,
-                &state.wireguard,
-                &profile.ip,
-                profile.port,
-                profile.proxy_jump.as_deref(),
-                profile.wg_mode.as_deref(),
-            ) {
-                Ok(resolved) => resolved,
-                Err(e) => return FleetResult {
-                    profile_id: profile.id.clone(),
-                    profile_name: if profile.name.is_empty() { format!("{}@{}", profile.user, profile.ip) } else { profile.name.clone() },
-                    host: format!("{}@{}:{}", profile.user, profile.ip, profile.port),
-                    output: format!("Connection failed: {}", e),
-                    success: false,
-                    duration_ms: start.elapsed().as_millis() as u64,
-                },
-            };
-
-            let session_id = format!("fleet-{}", uuid::Uuid::new_v4());
-            match SshExecConn::connect(
-                &dial_ip, &profile.user, dial_port,
-                password.as_deref(),
-                profile.private_key_path.as_deref(),
-                dial_jump.as_deref(),
-                &app_clone,
-                &session_id,
-                None,
-            ) {
-                Ok(conn) => {
-                    // Report the real command outcome instead of a blanket
-                    // success — a command that failed on a host now shows red.
-                    let (output, success) = match conn.exec_command(&cmd) {
-                        Ok(out) => (out, true),
-                        Err(e) => (e, false),
-                    };
-                    FleetResult {
-                        profile_id: profile.id.clone(),
-                        profile_name: if profile.name.is_empty() { format!("{}@{}", profile.user, profile.ip) } else { profile.name.clone() },
-                        host: format!("{}@{}:{}", profile.user, profile.ip, profile.port),
-                        output,
-                        success,
-                        duration_ms: start.elapsed().as_millis() as u64,
-                    }
-                }
-                Err(e) => FleetResult {
-                    profile_id: profile.id.clone(),
-                    profile_name: if profile.name.is_empty() { format!("{}@{}", profile.user, profile.ip) } else { profile.name.clone() },
-                    host: format!("{}@{}:{}", profile.user, profile.ip, profile.port),
-                    output: format!("Connection failed: {}", e),
-                    success: false,
-                    duration_ms: start.elapsed().as_millis() as u64,
                 },
             }
         }));
@@ -1726,6 +1655,7 @@ fn main() {
             resize_terminal,
             exec_ssh_command,
             exec_ssh_command_sudo,
+            get_connection_latency,
             // Profiles
             save_profile,
             has_sudo_password,

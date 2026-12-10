@@ -13,6 +13,14 @@ const WG_STATUS_LABELS = {
     error: "Error",
 };
 
+/** Returns a CSS class name and label for a latency value (ms). */
+function latencyClass(ms) {
+    if (ms === null || ms === undefined) return { cls: "lat-unknown", label: "—" };
+    if (ms < 60)  return { cls: "lat-good",    label: `${ms}ms` };
+    if (ms < 150) return { cls: "lat-medium",  label: `${ms}ms` };
+    return              { cls: "lat-poor",     label: `${ms}ms` };
+}
+
 // macOS/mobile-style Control Center: a WiFi-shaped icon in the top-right
 // that reflects the active gateway's live status, and opens a
 // popover to switch gateways on/off without leaving whatever view is open.
@@ -20,6 +28,7 @@ export default function TopBar({
     ip,
     user,
     profileName,
+    sessionId,
     onOpenVault,
     onOpenCmd,
     onOpenSettings,
@@ -32,6 +41,29 @@ export default function TopBar({
     const [busyId, setBusyId] = useState(null);
     const [error, setError] = useState(null);
     const anchorRef = useRef(null);
+
+    // ── Latency probe ─────────────────────────────────────────────────────────
+    const [latency, setLatency] = useState(null); // ms or null
+    const latencyTimerRef = useRef(null);
+
+    const probeLatency = useCallback(async () => {
+        if (!sessionId) return;
+        try {
+            const ms = await invoke("get_connection_latency", { sessionId });
+            // null = connection busy, sample skipped; keep the last reading.
+            if (ms != null) setLatency(ms);
+        } catch {
+            setLatency(null);
+        }
+    }, [sessionId]);
+
+    useEffect(() => {
+        if (!sessionId) { setLatency(null); return; }
+        probeLatency();                       // probe immediately on mount/reconnect
+        latencyTimerRef.current = setInterval(probeLatency, 5000);
+        return () => clearInterval(latencyTimerRef.current);
+    }, [sessionId, probeLatency]);
+    // ─────────────────────────────────────────────────────────────────────────
 
     const loadProfiles = useCallback(async () => {
         try {
@@ -132,12 +164,24 @@ export default function TopBar({
         }
     };
 
+    const { cls: latCls, label: latLabel } = latencyClass(latency);
+    const showLatency = !!(ip || profileName) && sessionId;
+
     return (
         <div className="topbar" data-tauri-drag-region>
             <div className="topbar-left">
                 {(ip || profileName) && (
                     <span className="topbar-conn">
                         {profileName || `${user}@${ip}`}
+                    </span>
+                )}
+                {showLatency && (
+                    <span
+                        className={`topbar-latency ${latCls}`}
+                        title={latency !== null ? `SSH round-trip: ${latency}ms` : "Measuring connection…"}
+                    >
+                        <span className="topbar-latency-dot" />
+                        <span className="topbar-latency-val">{latLabel}</span>
                     </span>
                 )}
             </div>

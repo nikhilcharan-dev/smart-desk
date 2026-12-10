@@ -614,6 +614,7 @@ export default function App() {
                 await invoke("connect_to_profile", {
                     profileId: connectedProfileId,
                     sessionId: newSessionId,
+                    primary: false,
                 });
             } else {
                 const { ip, user, connPort, connPassword, connPrivateKey, connProxyJump } = connParamsRef.current;
@@ -625,6 +626,7 @@ export default function App() {
                     password: connPassword || null,
                     privateKey: connPrivateKey || null,
                     proxyJump: connProxyJump || null,
+                    primary: false,
                 });
             }
 
@@ -858,6 +860,7 @@ export default function App() {
                 ip={ip}
                 user={user}
                 profileName={profileName}
+                sessionId={ip ? MAIN_SESSION_ID : null}
                 onOpenVault={() => setQuickVaultOpen(true)}
                 onOpenCmd={() => setCmdOpen(true)}
                 onOpenSettings={() => setActiveView("settings")}
@@ -1303,7 +1306,7 @@ export default function App() {
                             user={user}
                             ip={ip}
                             profileId={connectedProfileId}
-                            sessionId={activeTermPaneId || MAIN_SESSION_ID}
+                            sessionId={MAIN_SESSION_ID}
                         />
                     </div>
                 </div>
