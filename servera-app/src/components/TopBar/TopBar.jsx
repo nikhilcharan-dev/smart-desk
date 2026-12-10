@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Wifi, WifiOff, Shield, KeyRound, Search, Settings } from "lucide-react";
 import WindowControls from "../Common/WindowControls";
+import { VAULT_SHORTCUT } from "../../utils/shortcuts";
 import "./TopBar.css";
 
 const WG_STATUS_LABELS = {
@@ -204,7 +205,7 @@ export default function TopBar({
                     <button
                         className="topbar-icon-btn"
                         onClick={onOpenVault}
-                        title="Secrets Vault (Alt+V) — Quick Copy"
+                        title={`Secrets Vault (${VAULT_SHORTCUT}) — Quick Copy`}
                     >
                         <KeyRound size={15} />
                     </button>

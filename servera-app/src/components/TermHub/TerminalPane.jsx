@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { X } from 'lucide-react';
 import "@xterm/xterm/css/xterm.css";
+import { isVaultShortcut, acceptTerminalPastes } from '../../utils/shortcuts';
 import './TerminalPane.css';
 
 export default function TerminalPane({ sessionId, profile, isActive, onFocus, onClose, showCloseBtn }) {
@@ -82,12 +83,9 @@ export default function TerminalPane({ sessionId, profile, isActive, onFocus, on
         term.attachCustomKeyEventHandler((e) => {
             if (e.type !== 'keydown') return true;
 
-            // Alt+V → Open Quick Secrets Vault directly from terminal pane
-            if (e.altKey && e.key.toLowerCase() === 'v') {
-                e.preventDefault();
-                window.dispatchEvent(new CustomEvent('open-quick-vault'));
-                return false;
-            }
+            // Quick Vault shortcut: kept from the shell, opened by App's
+            // window listener with this pane as the paste target.
+            if (isVaultShortcut(e)) return false;
 
             const ctrl = e.ctrlKey || e.metaKey;
             if (!ctrl) return true;
@@ -116,6 +114,7 @@ export default function TerminalPane({ sessionId, profile, isActive, onFocus, on
         });
 
         xtermRef.current = term;
+        const stopPastes = acceptTerminalPastes(term, sessionId);
 
         // Initial fit
         setTimeout(handleResize, 150);
@@ -123,6 +122,7 @@ export default function TerminalPane({ sessionId, profile, isActive, onFocus, on
         if (terminalRef.current) resizeObserver.observe(terminalRef.current);
 
         return () => {
+            stopPastes();
             cancelled = true;
             unlisten && unlisten();
             resizeObserver.disconnect();
@@ -154,6 +154,7 @@ export default function TerminalPane({ sessionId, profile, isActive, onFocus, on
     return (
         <div
             className={`tp ${isActive ? 'tp--active' : ''}`}
+            data-terminal-session={sessionId}
             onClick={onFocus}
         >
             <div className="tp__header">

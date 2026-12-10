@@ -5,6 +5,7 @@ import {
     Search, Plus, Copy, Check, Eye, EyeOff, Edit3, Trash2,
     RefreshCw, Download, Upload, X, ShieldAlert, CheckCircle2
 } from 'lucide-react';
+import { VAULT_SHORTCUT } from '../../utils/shortcuts';
 import './VaultManager.css';
 
 const CATEGORIES = [
@@ -281,7 +282,7 @@ export default function VaultManager() {
                     <div>
                         <h1 className="vm-title">Secrets Vault</h1>
                         <p className="vm-subtitle">
-                            AES-256-GCM hardware-backed credential storage • Quick copy anywhere with <kbd>Alt+V</kbd>
+                            AES-256-GCM hardware-backed credential storage • Quick copy anywhere with <kbd>{VAULT_SHORTCUT}</kbd>
                         </p>
                     </div>
                 </div>

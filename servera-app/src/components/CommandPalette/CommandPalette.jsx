@@ -4,6 +4,7 @@ import {
     Settings, LogOut, Cpu, Network, ScrollText, Code2, Command,
     Box, Shield, PackageOpen, ShieldCheck, ArrowRightLeft, Zap, BookOpen, KeyRound
 } from 'lucide-react';
+import { VAULT_SHORTCUT } from '../../utils/shortcuts';
 import './CommandPalette.css';
 
 const ACTIONS = [
@@ -27,7 +28,7 @@ const ACTIONS = [
     { id: 'nav-settings', name: 'Settings', desc: 'Configure app, AI & sidebar', icon: Settings, group: 'Navigate', action: 'setView', value: 'settings' },
     // Actions
     { id: 'act-split-terminal', name: 'Split Terminal (Alt+T)', desc: 'Open parallel terminal session to same VM', icon: Terminal, group: 'Actions', action: 'openSplitTerminal', keywords: 'split terminal parallel add new window bash ssh' },
-    { id: 'act-quick-vault', name: 'Quick Secrets Vault (Alt+V)', desc: 'Open spotlight quick-copy flyout', icon: KeyRound, group: 'Actions', action: 'openQuickVault', keywords: 'vault secret password copy' },
+    { id: 'act-quick-vault', name: `Quick Secrets Vault (${VAULT_SHORTCUT})`, desc: 'Open spotlight quick-copy flyout', icon: KeyRound, group: 'Actions', action: 'openQuickVault', keywords: 'vault secret password copy' },
     { id: 'act-disconnect', name: 'Disconnect', desc: 'Close SSH session', icon: LogOut, group: 'Actions', action: 'disconnect' },
 ];
 
