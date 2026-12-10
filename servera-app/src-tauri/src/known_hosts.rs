@@ -99,17 +99,30 @@ fn judge(map: &Store, host: &str, port: u16, fingerprint: &str, key_type: &str) 
             Verdict::Changed { stored: kh.fingerprint.clone() }
         };
     }
-    let prefix = host_prefix(host, port);
-    let mut known_types: Vec<String> = map
-        .keys()
-        .filter_map(|k| k.strip_prefix(&prefix).map(str::to_string))
-        .collect();
-    known_types.sort();
+    let known_types = pinned_types(map, host, port);
     if known_types.is_empty() {
         Verdict::Unknown
     } else {
         Verdict::NewKeyType { known_types }
     }
+}
+
+/// The key types pinned for a host, sorted.
+fn pinned_types(map: &Store, host: &str, port: u16) -> Vec<String> {
+    let prefix = host_prefix(host, port);
+    let mut types: Vec<String> = map
+        .keys()
+        .filter_map(|k| k.strip_prefix(&prefix).map(str::to_string))
+        .collect();
+    types.sort();
+    types
+}
+
+/// The key types already pinned for a host. The dial asks the server for these
+/// first, so a server that still has such a key presents the one on file
+/// instead of one of a type the user has never confirmed.
+pub fn pinned_key_types(app: &AppHandle, host: &str, port: u16) -> Vec<String> {
+    pinned_types(&load(app), host, port)
 }
 
 fn load(app: &AppHandle) -> Store {
@@ -309,6 +322,21 @@ mod tests {
             Verdict::NewKeyType { known_types } => assert_eq!(known_types, vec!["ssh-rsa".to_string()]),
             _ => panic!("a new key type is confirmed by the user, neither refused nor auto-trusted"),
         }
+    }
+
+    #[test]
+    fn pinned_types_lists_only_that_hosts_types_sorted() {
+        let mut map = Store::new();
+        pin(&mut map, &blob("ssh-rsa", &[1]), "ssh-rsa");
+        pin(&mut map, &blob("ssh-ed25519", &[2]), "ssh-ed25519");
+        map.insert(entry_key("h2", 22, "ssh-rsa"), host("x", "ssh-rsa"));
+        map.insert(entry_key("h", 2222, "ecdsa-sha2-nistp256"), host("x", "ecdsa-sha2-nistp256"));
+        assert_eq!(pinned_types(&map, "h", 22), vec!["ssh-ed25519".to_string(), "ssh-rsa".to_string()]);
+        assert!(pinned_types(&map, "nobody", 22).is_empty());
+        // From an old single-key file, the way a user's real store arrives.
+        let mut old = Store::new();
+        old.insert("legacy:22".into(), host(&blob("ssh-rsa", &[1]), "ssh-rsa"));
+        assert_eq!(pinned_types(&upgrade(old), "legacy", 22), vec!["ssh-rsa".to_string()]);
     }
 
     #[test]
