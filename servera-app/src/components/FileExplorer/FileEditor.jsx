@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import Editor from "@monaco-editor/react";
-import { X, Save, FileText } from "lucide-react";
+import { X, Save, FileText, AlertTriangle } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { MAIN_SESSION_ID } from "../../utils/terminal";
 import { formatRemoteError } from "../../utils/errors";
 import "./FileEditor.css";
+
+const UTF8_BOM = [0xef, 0xbb, 0xbf];
 
 const PHASES = [
     { label: "Preparing request...", target: 20 },
@@ -59,12 +61,18 @@ export default function FileEditor({ file, mode, onClose, onSaveSuccess }) {
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState(null);
+    const [saveError, setSaveError] = useState(null);
+    const [dirty, setDirty] = useState(false);
+    const [confirmClose, setConfirmClose] = useState(false);
     const [language, setLanguage] = useState("plaintext");
     const { progress, phaseLabel, advanceTo, advanceToWithDone } = useFileProgress();
     // Original line-ending style of the loaded file — preserved on save so
     // Monaco's platform-default EOL (CRLF on Windows) never gets baked into
     // remote text files that were LF (e.g. Linux configs, shebangs).
     const eolRef = useRef("\n");
+    // Whether the file starts with a UTF-8 byte order mark. TextDecoder drops
+    // it, so it is put back on save rather than silently stripped.
+    const bomRef = useRef(false);
     const monacoRef = useRef(null);
 
     useEffect(() => {
@@ -119,14 +127,27 @@ export default function FileEditor({ file, mode, onClose, onSaveSuccess }) {
                 if (raw.subarray(0, 8192).includes(0)) {
                     throw new Error("This looks like a binary file — opening it here would corrupt it.");
                 }
+                const hasBom = UTF8_BOM.every((b, i) => raw[i] === b);
                 let text;
                 try {
-                    text = new TextDecoder("utf-8", { fatal: true }).decode(raw);
+                    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+                        .decode(hasBom ? raw.subarray(UTF8_BOM.length) : raw);
                 } catch {
                     throw new Error("File is not valid UTF-8 — cannot edit safely.");
                 }
+                // Monaco reads a CR on its own as a line break, so saving
+                // would turn each one into a newline.
+                if (/\r(?!\n)/.test(text)) {
+                    throw new Error("This file has carriage returns outside CRLF line endings — the editor would turn them into line breaks.");
+                }
 
-                eolRef.current = /\r\n/.test(text) ? "\r\n" : "\n";
+                // Monaco keeps one line ending per file. Use the one most lines
+                // already have, as Monaco does, so a single stray CRLF does not
+                // turn every line of an LF file (a shell script) into CRLF.
+                const crlf = text.split("\r\n").length - 1;
+                const lf = text.split("\n").length - 1 - crlf;
+                eolRef.current = crlf > lf ? "\r\n" : "\n";
+                bomRef.current = hasBom;
                 setContent(text);
                 setLanguage(detectLanguage(file.name));
 
@@ -158,28 +179,38 @@ export default function FileEditor({ file, mode, onClose, onSaveSuccess }) {
     // failure that reaches this catch is one sudo could not fix either.
     const handleSave = async () => {
         setSaving(true);
-        setError(null);
+        setSaveError(null);
+        setConfirmClose(false);
         try {
             // Normalize regardless of what the model did — belt and braces
             // against any path that still mixes line endings.
             const normalized = content.replace(/\r\n|\r|\n/g, eolRef.current);
-            const bytes = new TextEncoder().encode(normalized);
+            const text = new TextEncoder().encode(normalized);
+            const bytes = bomRef.current ? [...UTF8_BOM, ...text] : Array.from(text);
             const command = mode === 'sftp' ? "sftp_write" : "local_write_file";
 
             // For SFTP write, the backend expects 'content' as Vec<u8>
             const args = mode === 'sftp'
-                ? { sessionId: MAIN_SESSION_ID, path: file.path, content: Array.from(bytes) }
-                : { path: file.path, content: Array.from(bytes) };
+                ? { sessionId: MAIN_SESSION_ID, path: file.path, content: bytes }
+                : { path: file.path, content: bytes };
 
             await invoke(command, args);
+            setDirty(false);
             if (onSaveSuccess) onSaveSuccess();
             onClose();
         } catch (err) {
+            // The editor stays open with the edits in it, so the save can be
+            // retried; replacing it with an error screen would throw them away.
             console.error("Failed to save file:", err);
-            setError(formatRemoteError(err, `Saving ${file.name}`));
+            setSaveError(formatRemoteError(err, `Saving ${file.name}`));
         } finally {
             setSaving(false);
         }
+    };
+
+    const requestClose = () => {
+        if (dirty) setConfirmClose(true);
+        else onClose();
     };
 
     return (
@@ -200,11 +231,42 @@ export default function FileEditor({ file, mode, onClose, onSaveSuccess }) {
                             <Save size={16} className={saving ? "save-spin" : ""} />
                             {saving ? "Saving..." : "Save"}
                         </button>
-                        <button className="close-btn" onClick={onClose}>
+                        <button
+                            className="close-btn"
+                            onClick={requestClose}
+                            disabled={saving}
+                            aria-label="Close"
+                        >
                             <X size={20} />
                         </button>
                     </div>
                 </div>
+
+                {confirmClose && (
+                    <div className="editor-notice editor-notice-warn" role="alert">
+                        <AlertTriangle size={16} />
+                        <span className="editor-notice-text">{file.name} has unsaved changes.</span>
+                        <button className="editor-notice-btn editor-notice-btn-danger" onClick={onClose}>
+                            Discard changes
+                        </button>
+                        <button className="editor-notice-btn" onClick={() => setConfirmClose(false)}>
+                            Keep editing
+                        </button>
+                    </div>
+                )}
+                {saveError && (
+                    <div className="editor-notice editor-notice-error" role="alert">
+                        <AlertTriangle size={16} />
+                        <span className="editor-notice-text">{saveError}</span>
+                        <button
+                            className="editor-notice-dismiss"
+                            onClick={() => setSaveError(null)}
+                            aria-label="Dismiss"
+                        >
+                            <X size={14} />
+                        </button>
+                    </div>
+                )}
 
                 <div className="file-editor-body">
                     {loading && !error && (
@@ -241,7 +303,11 @@ export default function FileEditor({ file, mode, onClose, onSaveSuccess }) {
                                 value={content}
                                 path={file.path}
                                 onMount={handleEditorMount}
-                                onChange={(value) => setContent(value || "")}
+                                onChange={(value, event) => {
+                                    setContent(value ?? "");
+                                    // Pinning the EOL on mount is not an edit.
+                                    if (!event?.isFlush && !event?.isEolChange) setDirty(true);
+                                }}
                                 loading={null}
                                 options={{
                                     fontSize: 14,
