@@ -104,6 +104,76 @@
     color: #ff4d4f;
 }
 
+.close-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+    background: transparent;
+    color: #858585;
+}
+
+.editor-notice {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.55rem 1.5rem;
+    font-size: 0.85rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.editor-notice-warn {
+    background: rgba(204, 167, 0, 0.12);
+    color: #e2c08d;
+}
+
+.editor-notice-error {
+    background: rgba(255, 77, 79, 0.12);
+    color: #ff8a8c;
+}
+
+.editor-notice-text {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.editor-notice-btn {
+    background: #3a3d41;
+    color: #e0e0e0;
+    border: none;
+    padding: 0.3rem 0.8rem;
+    border-radius: 5px;
+    font-size: 0.8rem;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.editor-notice-btn:hover {
+    background: #45494e;
+}
+
+.editor-notice-btn-danger {
+    background: rgba(255, 77, 79, 0.2);
+    color: #ff8a8c;
+}
+
+.editor-notice-btn-danger:hover {
+    background: rgba(255, 77, 79, 0.3);
+}
+
+.editor-notice-dismiss {
+    background: transparent;
+    border: none;
+    color: inherit;
+    cursor: pointer;
+    padding: 0.2rem;
+    border-radius: 4px;
+    display: flex;
+}
+
+.editor-notice-dismiss:hover {
+    background: rgba(255, 255, 255, 0.08);
+}
+
 .file-editor-body {
     flex: 1;
     min-height: 0;
