@@ -14,6 +14,9 @@ const WG_STATUS_LABELS = {
     error: "Error",
 };
 
+/** Samples the latency badge takes its minimum over (probe runs every 5s). */
+const LATENCY_WINDOW = 8;
+
 /** Returns a CSS class name and label for a latency value (ms). */
 function latencyClass(ms) {
     if (ms === null || ms === undefined) return { cls: "lat-unknown", label: "—" };
@@ -44,21 +47,32 @@ export default function TopBar({
     const anchorRef = useRef(null);
 
     // ── Latency probe ─────────────────────────────────────────────────────────
-    const [latency, setLatency] = useState(null); // ms or null
+    // The probe is an SSH round trip, so every sample is network RTT plus
+    // whatever queued it (a transfer on the same connection, a busy server).
+    // That only ever adds time, so the badge shows the minimum of the last
+    // LATENCY_WINDOW samples, which is the closest to the real path RTT; the
+    // newest sample is kept for the tooltip.
+    const [latency, setLatency] = useState(null); // { min, last, count } or null
     const latencyTimerRef = useRef(null);
+    const latencySamplesRef = useRef([]);
 
     const probeLatency = useCallback(async () => {
         if (!sessionId) return;
         try {
             const ms = await invoke("get_connection_latency", { sessionId });
             // null = connection busy, sample skipped; keep the last reading.
-            if (ms != null) setLatency(ms);
+            if (ms == null) return;
+            const samples = [...latencySamplesRef.current, ms].slice(-LATENCY_WINDOW);
+            latencySamplesRef.current = samples;
+            setLatency({ min: Math.min(...samples), last: ms, count: samples.length });
         } catch {
+            latencySamplesRef.current = [];
             setLatency(null);
         }
     }, [sessionId]);
 
     useEffect(() => {
+        latencySamplesRef.current = [];       // a new session is a new path
         if (!sessionId) { setLatency(null); return; }
         probeLatency();                       // probe immediately on mount/reconnect
         latencyTimerRef.current = setInterval(probeLatency, 5000);
@@ -165,7 +179,10 @@ export default function TopBar({
         }
     };
 
-    const { cls: latCls, label: latLabel } = latencyClass(latency);
+    const { cls: latCls, label: latLabel } = latencyClass(latency ? latency.min : null);
+    const latTitle = latency
+        ? `Lowest of the last ${latency.count} SSH round trips: ${latency.min}ms\nLatest: ${latency.last}ms`
+        : "Measuring connection…";
     const showLatency = !!(ip || profileName) && sessionId;
 
     return (
@@ -179,7 +196,7 @@ export default function TopBar({
                 {showLatency && (
                     <span
                         className={`topbar-latency ${latCls}`}
-                        title={latency !== null ? `SSH round-trip: ${latency}ms` : "Measuring connection…"}
+                        title={latTitle}
                     >
                         <span className="topbar-latency-dot" />
                         <span className="topbar-latency-val">{latLabel}</span>
