@@ -260,3 +260,29 @@
     font-size: 12px;
     margin-bottom: 16px;
 }
+
+/* MFA prompt (MfaModal) */
+.mfa-instruction {
+    color: #00dd00;
+    font-size: 13px;
+    line-height: 1.6;
+    margin: 0 0 16px;
+}
+
+.mfa-field {
+    display: block;
+    margin-bottom: 14px;
+}
+
+.mfa-label {
+    display: block;
+    color: #008800;
+    font-size: 11px;
+    text-transform: uppercase;
+    margin-bottom: 6px;
+}
+
+.mfa-field .modal-input {
+    margin-bottom: 0;
+    box-sizing: border-box;
+}
