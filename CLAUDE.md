@@ -108,7 +108,7 @@ connection, so nothing queues behind a lock. Things that follow from that and ar
 - **Bundle targets**: Windows (NSIS), Linux (DEB + AppImage). macOS builds configured but no DMG target in current config.
 - **App identifier**: `com.servera.smartdesk`
 - **Tests**: the Rust backend has `#[cfg(test)]` unit tests — run them with `cargo test`
-  from `servera-app/src-tauri` (39 as of Dec 2026, in `os_support`, `russh_client`,
+  from `servera-app/src-tauri` (46 as of Dec 2026, in `known_hosts`, `os_support`, `russh_client`,
   `russh_tunnel`, `ssh_client` and `wireguard`). `cargo test --lib` fails: the crate is a
   binary, so the tests live in the `--bin servera` target. One more test, `live_rig`, is
   `#[ignore]`d: it needs three disposable Docker SSH containers (setup in the headers of

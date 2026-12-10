@@ -13,8 +13,8 @@ const HostKeyModal = () => {
 
     useEffect(() => {
         const unlisten = listen('host-key-verify', (event) => {
-            const { session_id, host, port, fingerprint, key_type } = event.payload;
-            setRequest({ session_id, host, port, fingerprint, key_type });
+            const { session_id, host, port, fingerprint, key_type, known_types } = event.payload;
+            setRequest({ session_id, host, port, fingerprint, key_type, known_types: known_types || [] });
             setError('');
             setBusy(false);
         });
@@ -38,6 +38,8 @@ const HostKeyModal = () => {
 
     if (!request) return null;
 
+    const isNewKeyType = request.known_types.length > 0;
+
     return (
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 backdrop-blur-md">
             <div className="w-full max-w-md bg-[#0F0F0F] rounded-2xl border border-white/10 shadow-2xl overflow-hidden animate-in fade-in zoom-in duration-300">
@@ -48,7 +50,7 @@ const HostKeyModal = () => {
                         </div>
                         <div>
                             <h2 className="text-xl font-bold text-white leading-none mb-1">
-                                Unrecognized Server
+                                {isNewKeyType ? 'New Host Key' : 'Unrecognized Server'}
                             </h2>
                             <p className="text-xs text-white/40 uppercase tracking-widest font-semibold">
                                 Host Key Verification
@@ -56,12 +58,25 @@ const HostKeyModal = () => {
                         </div>
                     </div>
 
-                    <p className="text-sm text-white/70 mb-4">
-                        You're connecting to{' '}
-                        <span className="font-semibold text-white">{request.host}:{request.port}</span>{' '}
-                        for the first time. Confirm its fingerprint matches the server you
-                        expect — accepting a wrong key exposes this session to interception.
-                    </p>
+                    {isNewKeyType ? (
+                        <p className="text-sm text-white/70 mb-4">
+                            <span className="font-semibold text-white">{request.host}:{request.port}</span>{' '}
+                            is already trusted with a{' '}
+                            <span className="font-semibold text-white">{request.known_types.join(', ')}</span>{' '}
+                            key, but is now presenting a{' '}
+                            <span className="font-semibold text-white">{request.key_type}</span> key.
+                            A server can hold several host keys. Check this one against the
+                            server before trusting it — accepting a wrong key exposes this
+                            session to interception.
+                        </p>
+                    ) : (
+                        <p className="text-sm text-white/70 mb-4">
+                            You're connecting to{' '}
+                            <span className="font-semibold text-white">{request.host}:{request.port}</span>{' '}
+                            for the first time. Confirm its fingerprint matches the server you
+                            expect — accepting a wrong key exposes this session to interception.
+                        </p>
+                    )}
 
                     <div className="bg-white/5 border border-white/10 rounded-xl p-4 mb-5">
                         <div className="flex items-center gap-2 text-white/40 text-[10px] uppercase tracking-widest font-semibold mb-2">

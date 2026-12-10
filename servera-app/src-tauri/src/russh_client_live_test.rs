@@ -293,12 +293,12 @@ async fn scenarios(app: AppHandle, store: std::path::PathBuf) {
     keys.sort();
     println!("[2-hop] known_hosts after the chain: {keys:?}");
     assert_eq!(
-        known.get("servera-russh-test:2222").map(|k| k.fingerprint.as_str()),
+        known.get("servera-russh-test:2222#ssh-ed25519").map(|k| k.fingerprint.as_str()),
         Some(target_fp.as_str()),
         "the nested hop is checked and stored under its own chain name"
     );
     assert!(
-        !known.contains_key("127.0.0.1:12223"),
+        !known.contains_key("127.0.0.1:12223#ssh-ed25519"),
         "a first hop dialed at loopback keeps the existing WireGuard/localhost exemption"
     );
 
@@ -368,18 +368,60 @@ async fn scenarios(app: AppHandle, store: std::path::PathBuf) {
             (false, Err(e)) => {
                 println!("[tofu] rejected -> {e:?}");
                 assert!(e.contains("was not accepted"));
-                assert!(!known_hosts(&store).contains_key("servera-russh-test:2222"));
+                assert!(!known_hosts(&store).contains_key("servera-russh-test:2222#ssh-ed25519"));
             }
             (true, Ok(conn)) => {
                 let out = run(&conn, "hostname").await;
                 println!("[tofu] accepted -> connected, hostname={out}");
                 assert_eq!(out, target_host);
-                assert!(known_hosts(&store).contains_key("servera-russh-test:2222"));
+                assert!(known_hosts(&store).contains_key("servera-russh-test:2222#ssh-ed25519"));
             }
             (accept, other) => panic!("accept={accept} gave {:?}", other.map(|_| "a connection")),
         }
     }
     assert!(prx.try_recv().is_err(), "exactly one prompt per attempt (the loopback first hop is exempt)");
+
+    // ── 5b. A host pinned under another key type: the server presents ed25519,
+    // an RSA key is what is on file. That is neither a refusal (the types
+    // differ) nor something a saved profile may trust silently: it prompts,
+    // naming the pinned type, and accepting adds the key without dropping the old one.
+    known_hosts::forget(&app, TARGET, 2222).unwrap();
+    known_hosts::store(&app, TARGET, 2222, "de:ad:be:ef", "ssh-rsa").unwrap();
+    for accept in [false, true] {
+        let session = if accept { "live-newtype-accept" } else { "live-newtype-reject" };
+        state.set_auto_trust(session, true);
+        let answer = async {
+            let prompt = prx.recv().await.expect("a new key type must prompt even with auto-trust");
+            assert!(state.resolve_host_key(session, accept), "a prompt must be pending for {session}");
+            prompt
+        };
+        let (result, prompt) = bounded("new key type chain", async {
+            tokio::join!(via(&app, &jumps, 2222, "testpass", session), answer)
+        })
+        .await;
+        println!("[tofu] new key type for {} -> key_type={} known_types={}; answered accept={accept}", prompt["host"], prompt["key_type"], prompt["known_types"]);
+        assert_eq!(prompt["key_type"], "ssh-ed25519");
+        assert_eq!(prompt["known_types"], serde_json::json!(["ssh-rsa"]));
+        assert_eq!(prompt["fingerprint"], target_fp.as_str());
+        match (accept, result) {
+            (false, Err(e)) => {
+                assert!(e.contains("was not accepted"), "{e}");
+                assert!(!known_hosts(&store).contains_key("servera-russh-test:2222#ssh-ed25519"));
+            }
+            (true, Ok(conn)) => {
+                assert_eq!(run(&conn, "hostname").await, target_host);
+                let kept = known_hosts(&store);
+                assert!(kept.contains_key("servera-russh-test:2222#ssh-ed25519"));
+                assert_eq!(
+                    kept.get("servera-russh-test:2222#ssh-rsa").map(|k| k.fingerprint.as_str()),
+                    Some("de:ad:be:ef"),
+                    "adding a key type must not disturb the one already pinned"
+                );
+            }
+            (accept, other) => panic!("accept={accept} gave {:?}", other.map(|_| "a connection")),
+        }
+    }
+    assert!(prx.try_recv().is_err(), "exactly one prompt per attempt");
     app.unlisten(prompts);
 
     // ── 6. Three hops: bastion -> the bastion again, by container name and
@@ -398,7 +440,7 @@ async fn scenarios(app: AppHandle, store: std::path::PathBuf) {
     println!("[3-hop] `hostname; whoami` through bastion -> {BASTION_BY_NAME}:2222 -> target -> {out:?}");
     assert_eq!(out, format!("{target_host}\ntestuser"));
     assert_eq!(
-        known_hosts(&store).get("servera-russh-bastion:2222").map(|k| k.fingerprint.clone()),
+        known_hosts(&store).get("servera-russh-bastion:2222#ssh-ed25519").map(|k| k.fingerprint.clone()),
         Some(bastion_fp.clone()),
         "the middle hop handshook with the bastion's own sshd and was checked under its chain name"
     );
@@ -424,7 +466,7 @@ async fn scenarios(app: AppHandle, store: std::path::PathBuf) {
             state.set_auto_trust("live-lan", true);
             let conn = via(&app, &[bastion(&lan, 12223)], 2222, "testpass", "live-lan").await.expect("chain via LAN address");
             assert_eq!(run(&conn, "hostname").await, target_host);
-            let stored = known_hosts(&store).get(&format!("{lan}:12223")).map(|k| k.fingerprint.clone());
+            let stored = known_hosts(&store).get(&format!("{lan}:12223#ssh-ed25519")).map(|k| k.fingerprint.clone());
             assert_eq!(stored.as_deref(), Some(bastion_fp.as_str()), "the bastion hop must be checked and stored");
             drop(conn);
             known_hosts::store(&app, &lan, 12223, "de:ad:be:ef", "ssh-ed25519").unwrap();
