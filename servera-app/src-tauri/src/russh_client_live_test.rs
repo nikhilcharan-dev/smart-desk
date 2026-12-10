@@ -386,7 +386,7 @@ async fn scenarios(app: AppHandle, store: std::path::PathBuf) {
     // differ) nor something a saved profile may trust silently: it prompts,
     // naming the pinned type, and accepting adds the key without dropping the old one.
     known_hosts::forget(&app, TARGET, 2222).unwrap();
-    known_hosts::store(&app, TARGET, 2222, "de:ad:be:ef", "ssh-rsa").unwrap();
+    known_hosts::store(&app, TARGET, 2222, "de:ad:be:ef", "ssh-dss").unwrap();
     for accept in [false, true] {
         let session = if accept { "live-newtype-accept" } else { "live-newtype-reject" };
         state.set_auto_trust(session, true);
@@ -401,7 +401,7 @@ async fn scenarios(app: AppHandle, store: std::path::PathBuf) {
         .await;
         println!("[tofu] new key type for {} -> key_type={} known_types={}; answered accept={accept}", prompt["host"], prompt["key_type"], prompt["known_types"]);
         assert_eq!(prompt["key_type"], "ssh-ed25519");
-        assert_eq!(prompt["known_types"], serde_json::json!(["ssh-rsa"]));
+        assert_eq!(prompt["known_types"], serde_json::json!(["ssh-dss"]));
         assert_eq!(prompt["fingerprint"], target_fp.as_str());
         match (accept, result) {
             (false, Err(e)) => {
@@ -413,7 +413,7 @@ async fn scenarios(app: AppHandle, store: std::path::PathBuf) {
                 let kept = known_hosts(&store);
                 assert!(kept.contains_key("servera-russh-test:2222#ssh-ed25519"));
                 assert_eq!(
-                    kept.get("servera-russh-test:2222#ssh-rsa").map(|k| k.fingerprint.as_str()),
+                    kept.get("servera-russh-test:2222#ssh-dss").map(|k| k.fingerprint.as_str()),
                     Some("de:ad:be:ef"),
                     "adding a key type must not disturb the one already pinned"
                 );
@@ -422,6 +422,41 @@ async fn scenarios(app: AppHandle, store: std::path::PathBuf) {
         }
     }
     assert!(prx.try_recv().is_err(), "exactly one prompt per attempt");
+
+    // ── 5c. A host pinned under RSA, which the server also has: the dial asks
+    // for the pinned type first, so the server presents its RSA key instead of
+    // the ed25519 one it would otherwise lead with. A wrong key on file is then
+    // refused (not prompted for as a new type), and the right one connects with
+    // no prompt at all, saved profile or not.
+    known_hosts::forget(&app, TARGET, 2222).unwrap();
+    known_hosts::store(&app, TARGET, 2222, "de:ad:be:ef", "ssh-rsa").unwrap();
+    let err = via(&app, &jumps, 2222, "testpass", "live-rsa-wrong")
+        .await
+        .err()
+        .expect("a different RSA key under a pinned ssh-rsa must be refused");
+    println!("[tofu] pinned ssh-rsa, server asked for RSA -> {:?}", err.lines().find(|l| l.contains("Expected")).unwrap_or_default());
+    assert!(err.contains("HOST KEY VERIFICATION FAILED"), "{err}");
+    assert!(err.contains("Expected ssh-rsa fingerprint"), "the server must have presented an RSA key: {err}");
+    // What it presented is the server's real RSA key; trust it the way the user would.
+    let rsa_fp = err
+        .split("Server presented:\n")
+        .nth(1)
+        .and_then(|rest| rest.lines().next())
+        .map(|l| l.trim().to_string())
+        .expect("the refusal names the presented fingerprint");
+    assert_ne!(rsa_fp, target_fp, "an RSA key is not the ed25519 key");
+    assert!(rsa_fp.starts_with("00:00:00:07:73:73:68:2d:72:73:61"), "that is an ssh-rsa blob: {rsa_fp}");
+    known_hosts::store(&app, TARGET, 2222, &rsa_fp, "ssh-rsa").unwrap();
+    for session in ["live-rsa-known", "live-rsa-known-trusting"] {
+        state.set_auto_trust(session, session.ends_with("trusting"));
+        let conn = via(&app, &jumps, 2222, "testpass", session).await.expect("a pinned RSA key must connect");
+        assert_eq!(run(&conn, "hostname").await, target_host);
+    }
+    assert!(prx.try_recv().is_err(), "a key already on file never prompts");
+    let kept = known_hosts(&store);
+    assert!(!kept.contains_key("servera-russh-test:2222#ssh-ed25519"), "no ed25519 key was taken on");
+    println!("[tofu] pinned ssh-rsa -> connected twice with no prompt, store holds only {:?}", kept.keys().filter(|k| k.starts_with("servera-russh-test:2222#")).collect::<Vec<_>>());
+    known_hosts::forget(&app, TARGET, 2222).unwrap();
     app.unlisten(prompts);
 
     // ── 6. Three hops: bastion -> the bastion again, by container name and

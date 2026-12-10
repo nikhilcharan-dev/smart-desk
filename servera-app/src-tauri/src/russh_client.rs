@@ -323,9 +323,38 @@ const CHAIN_STEP_TIMEOUT: Duration = Duration::from_secs(30);
 /// cut short.
 const CHAIN_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30 + 120);
 
-/// The russh client configuration every hop shares.
-fn client_config() -> Arc<client::Config> {
+/// The host key type (as `known_hosts` stores it) a negotiated algorithm
+/// presents. Every RSA signature variant is the one `ssh-rsa` key.
+fn host_key_type(alg: &russh::keys::Algorithm) -> &str {
+    match alg {
+        russh::keys::Algorithm::Rsa { .. } => "ssh-rsa",
+        other => other.as_str(),
+    }
+}
+
+/// `default` with the algorithms for the `pinned` key types moved to the front,
+/// each group in its original order. The server takes the first algorithm in
+/// this list that it also supports, so a server that still has a key of a
+/// pinned type presents that key, the one the user already trusted. A server
+/// that has none falls through to the rest of the list.
+fn host_key_order(default: &[russh::keys::Algorithm], pinned: &[String]) -> Vec<russh::keys::Algorithm> {
+    let (mut ordered, rest): (Vec<_>, Vec<_>) = default
+        .iter()
+        .cloned()
+        .partition(|alg| pinned.iter().any(|p| p == host_key_type(alg)));
+    ordered.extend(rest);
+    ordered
+}
+
+/// The russh client configuration for one hop, which asks the server for the
+/// host key types `pinned` for that hop first.
+fn client_config(pinned: &[String]) -> Arc<client::Config> {
+    let defaults = russh::Preferred::default();
     Arc::new(client::Config {
+        preferred: russh::Preferred {
+            key: std::borrow::Cow::Owned(host_key_order(&defaults.key, pinned)),
+            ..defaults
+        },
         nodelay: true,
         // Built into the transport, unlike ssh2's `spawn_exec_keepalive_thread` —
         // no extra thread needed to keep this connection alive until logout.
@@ -427,12 +456,15 @@ async fn dial_chain(
     // hops is never empty here, so this is always the target — the last hop,
     // whether or not there's a jump chain in front of it.
     let target = hops.last().expect("split_first already confirmed hops is non-empty");
-    let config = client_config();
+    // Each hop has its own host keys, so each asks for its own pinned types.
+    let config_for = |hop: &HopSpec<'_>| {
+        client_config(&known_hosts::pinned_key_types(app, hop.host, hop.port))
+    };
     let chained = !rest.is_empty();
     let total = hops.len();
 
     let (mut handle, mut host_key_fingerprint, mut remote_forwards) =
-        open_hop(config.clone(), *first, HopTransport::Direct, chained, app, session_id)
+        open_hop(config_for(first), *first, HopTransport::Direct, chained, app, session_id)
             .await
             .map_err(|e| describe_hop_error(chained, first, 1, total, &e))?;
     let mut jumps = Vec::with_capacity(rest.len());
@@ -455,7 +487,7 @@ async fn dial_chain(
                 },
             )
             .await?;
-            open_hop(config.clone(), *hop, HopTransport::Tunnel(channel), true, app, session_id).await
+            open_hop(config_for(hop), *hop, HopTransport::Tunnel(channel), true, app, session_id).await
         };
         match step.await {
             Ok((next, fingerprint, forwards)) => {
@@ -1128,6 +1160,58 @@ impl RusshExecConn {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use russh::keys::{Algorithm, EcdsaCurve, HashAlg};
+
+    fn order_names(pinned: &[&str]) -> Vec<String> {
+        let pinned: Vec<String> = pinned.iter().map(|s| s.to_string()).collect();
+        host_key_order(&russh::Preferred::default().key, &pinned)
+            .iter()
+            .map(|a| a.as_str().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn nothing_pinned_leaves_the_default_order() {
+        let default: Vec<String> = russh::Preferred::default().key.iter().map(|a| a.as_str().to_string()).collect();
+        assert_eq!(order_names(&[]), default);
+        assert_eq!(default[0], "ssh-ed25519", "the premise: ed25519 is asked for first by default");
+    }
+
+    #[test]
+    fn a_pinned_rsa_key_is_asked_for_first_in_every_signature_variant() {
+        // The reported failure: only ssh-rsa on file, so ask for RSA before ed25519.
+        assert_eq!(
+            order_names(&["ssh-rsa"])[..3],
+            ["rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"],
+        );
+        assert!(order_names(&["ssh-rsa"]).contains(&"ssh-ed25519".to_string()), "the others are still offered");
+    }
+
+    #[test]
+    fn pinned_types_keep_their_default_relative_order_and_nothing_is_dropped() {
+        let all = order_names(&[]);
+        let both = order_names(&["ssh-rsa", "ssh-ed25519"]);
+        assert_eq!(both[0], "ssh-ed25519");
+        assert_eq!(both[1..4], ["rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"]);
+        let (mut a, mut b) = (all.clone(), both.clone());
+        a.sort();
+        b.sort();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn a_pinned_ecdsa_curve_goes_first_and_an_unknown_type_changes_nothing() {
+        assert_eq!(order_names(&["ecdsa-sha2-nistp384"])[0], "ecdsa-sha2-nistp384");
+        assert_eq!(order_names(&["ssh-dss"]), order_names(&[]));
+    }
+
+    #[test]
+    fn host_key_type_matches_what_known_hosts_stores() {
+        assert_eq!(host_key_type(&Algorithm::Rsa { hash: None }), "ssh-rsa");
+        assert_eq!(host_key_type(&Algorithm::Rsa { hash: Some(HashAlg::Sha512) }), "ssh-rsa");
+        assert_eq!(host_key_type(&Algorithm::Ed25519), "ssh-ed25519");
+        assert_eq!(host_key_type(&Algorithm::Ecdsa { curve: EcdsaCurve::NistP256 }), "ecdsa-sha2-nistp256");
+    }
 
     #[test]
     fn loopback_exemption_covers_only_a_hop_this_machine_dials() {
