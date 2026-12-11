@@ -31,10 +31,17 @@ const MFA_TIMEOUT: Duration = Duration::from_secs(300);
 /// round, then a "press enter" banner); anything past this is a loop.
 const MAX_KBDINT_ROUNDS: usize = 8;
 
-/// Load a private key file. No passphrase support: an encrypted key fails to
-/// load here exactly as it failed to sign on ssh2, which never passed one.
+/// What every failed attempt ends in.
+const AUTH_FAILED: &str = "Authentication failed: No valid method succeeded.";
+
+/// Load a private key file in every format ssh2 read: OpenSSH
+/// (`BEGIN OPENSSH PRIVATE KEY`), PKCS#1 PEM (`BEGIN RSA PRIVATE KEY`, what
+/// cloud consoles and older `ssh-keygen` hand out) and PKCS#8. Reading only the
+/// OpenSSH format left every saved profile with a PEM key unable to log in.
+/// No passphrase support: an encrypted key fails to load here exactly as it
+/// failed to sign on ssh2, which never passed one.
 pub(super) fn load_private_key(path: &str) -> Result<PrivateKey, String> {
-    PrivateKey::read_openssh_file(Path::new(path)).map_err(|e| e.to_string())
+    russh::keys::load_secret_key(Path::new(path), None).map_err(|e| e.to_string())
 }
 
 /// Try every method in turn until one succeeds.
@@ -56,15 +63,21 @@ pub(super) async fn authenticate<H: Handler>(
         Ok(false) | Err(_) => {}
     }
 
+    // Why the profile's key file was never offered, if it wasn't: the only
+    // failure here the user can fix on this machine, so it is reported.
+    let mut key_error: Option<String> = None;
     if let Some(key_path) = private_key {
-        if let Ok(key) = load_private_key(key_path) {
-            let hash_alg = rsa_hash_for(handle, key.algorithm().as_str()).await;
-            let with_alg = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
-            if let Ok(result) = handle.authenticate_publickey(user, with_alg).await {
-                if note(&result, &mut remaining) {
-                    return Ok(());
+        match load_private_key(key_path) {
+            Ok(key) => {
+                let hash_alg = rsa_hash_for(handle, key.algorithm().as_str()).await;
+                let with_alg = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
+                if let Ok(result) = handle.authenticate_publickey(user, with_alg).await {
+                    if note(&result, &mut remaining) {
+                        return Ok(());
+                    }
                 }
             }
+            Err(e) => key_error = Some(e),
         }
     }
 
@@ -83,7 +96,10 @@ pub(super) async fn authenticate<H: Handler>(
         return Ok(());
     }
 
-    Err("Authentication failed: No valid method succeeded.".into())
+    Err(match key_error {
+        None => AUTH_FAILED.into(),
+        Some(e) => format!("{AUTH_FAILED} The key file could not be read: {e}"),
+    })
 }
 
 /// Record a refusal's advertised methods; true on success.
@@ -228,4 +244,68 @@ async fn keyboard_interactive<H: Handler>(
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    /// A fresh key from `ssh-keygen` under a temp dir of this test run.
+    fn keygen(name: &str, args: &[&str], passphrase: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("servera-keyload-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("pub"));
+        let status = Command::new("ssh-keygen")
+            .args(["-q", "-N", passphrase, "-C", "servera-unit", "-f"])
+            .arg(&path)
+            .args(args)
+            .status()
+            .expect("run ssh-keygen");
+        assert!(status.success(), "ssh-keygen {args:?}");
+        path
+    }
+
+    fn first_line(path: &Path) -> String {
+        std::fs::read_to_string(path).unwrap().lines().next().unwrap().to_string()
+    }
+
+    #[test]
+    fn a_pkcs1_pem_rsa_key_loads() {
+        // The reported failure: every saved profile's key was one of these.
+        let path = keygen("pem_rsa", &["-t", "rsa", "-b", "2048", "-m", "PEM"], "");
+        assert_eq!(first_line(&path), "-----BEGIN RSA PRIVATE KEY-----");
+        let key = load_private_key(path.to_str().unwrap()).expect("a PEM RSA key loads");
+        assert_eq!(key.algorithm().as_str(), "ssh-rsa");
+    }
+
+    #[test]
+    fn a_pem_key_saved_with_windows_line_endings_loads() {
+        let path = keygen("pem_rsa_crlf", &["-t", "rsa", "-b", "2048", "-m", "PEM"], "");
+        let crlf = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n").replace('\n', "\r\n");
+        std::fs::write(&path, crlf).unwrap();
+        assert!(load_private_key(path.to_str().unwrap()).is_ok());
+    }
+
+    #[test]
+    fn pkcs8_and_openssh_keys_load() {
+        let pkcs8 = keygen("pkcs8_rsa", &["-t", "rsa", "-b", "2048", "-m", "PKCS8"], "");
+        assert_eq!(first_line(&pkcs8), "-----BEGIN PRIVATE KEY-----");
+        assert_eq!(load_private_key(pkcs8.to_str().unwrap()).unwrap().algorithm().as_str(), "ssh-rsa");
+
+        let openssh = keygen("openssh_ed25519", &["-t", "ed25519"], "");
+        assert_eq!(first_line(&openssh), "-----BEGIN OPENSSH PRIVATE KEY-----");
+        assert_eq!(load_private_key(openssh.to_str().unwrap()).unwrap().algorithm().as_str(), "ssh-ed25519");
+    }
+
+    #[test]
+    fn an_encrypted_or_missing_key_says_why() {
+        let locked = keygen("locked_ed25519", &["-t", "ed25519"], "a-passphrase");
+        let e = load_private_key(locked.to_str().unwrap()).unwrap_err();
+        assert!(e.to_lowercase().contains("encrypted"), "{e}");
+        assert!(load_private_key("this/key/does/not/exist").is_err());
+    }
 }
