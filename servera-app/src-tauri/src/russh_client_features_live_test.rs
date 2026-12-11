@@ -1297,22 +1297,29 @@ async fn key_auth(app: &AppHandle, local: &Path) {
 
     let ed = keygen(local, "id_ed25519", &["-t", "ed25519"], "");
     let rsa = keygen(local, "id_rsa", &["-t", "rsa", "-b", "3072"], "");
+    // PKCS#1 PEM, what cloud consoles hand out and what saved profiles point at.
+    let pem = keygen(local, "id_rsa_pem", &["-t", "rsa", "-b", "3072", "-m", "PEM"], "");
     let stranger = keygen(local, "id_stranger", &["-t", "ed25519"], "");
     let locked = keygen(local, "id_locked", &["-t", "ed25519"], "a-passphrase");
     authorize(&ed);
     authorize(&rsa);
+    authorize(&pem);
     authorize(&locked);
 
     let conn = ok("ed25519 key", connect_key(&ed, None, "live-key-ed")).await;
     assert_eq!(run(&conn, "whoami").await, "testuser");
     let conn = ok("rsa key", connect_key(&rsa, None, "live-key-rsa")).await;
     assert_eq!(run(&conn, "whoami").await, "testuser");
-    println!("[key] ed25519 and RSA-3072 key files authenticate with no password (RSA signs with rsa-sha2)");
+    let conn = ok("PEM rsa key", connect_key(&pem, None, "live-key-pem")).await;
+    assert_eq!(run(&conn, "whoami").await, "testuser");
+    println!("[key] ed25519, RSA-3072 and PKCS#1 PEM RSA key files authenticate with no password (RSA signs with rsa-sha2)");
 
     let e = err("unauthorised key", connect_key(&stranger, None, "live-key-no")).await;
     assert_eq!(e, AUTH_FAILED);
     let e = err("passphrase key", connect_key(&locked, None, "live-key-locked")).await;
-    assert_eq!(e, AUTH_FAILED, "an encrypted key cannot sign, as on ssh2, which never passed a passphrase");
+    // An encrypted key cannot sign, as on ssh2, which never passed a passphrase;
+    // the error says why the key was never offered.
+    assert!(e.starts_with(AUTH_FAILED) && e.to_lowercase().contains("encrypted"), "{e}");
     // A key the server will not take must not stop the password from being tried.
     let conn = ok("bad key then password", connect_key(&stranger, Some("testpass"), "live-key-pw")).await;
     assert_eq!(run(&conn, "whoami").await, "testuser");

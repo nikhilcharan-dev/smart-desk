@@ -256,7 +256,7 @@ pub struct JumpHop {
     pub port: u16,
     pub user: String,
     pub password: Option<String>,
-    /// Path to an OpenSSH private key file. No passphrase support — the same
+    /// Path to a private key file (OpenSSH, PKCS#1 PEM or PKCS#8). No passphrase support — the same
     /// limitation `load_private_key` documents for the target.
     pub private_key: Option<String>,
 }
