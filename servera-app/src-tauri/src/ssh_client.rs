@@ -123,6 +123,10 @@ pub fn ps_escape(s: &str) -> String {
 // Sentinel errors the frontend can branch on rather than showing raw text.
 // `PASSWORD_REQUIRED` -> prompt the user to add a sudo password to the
 // profile; `PASSWORD_INCORRECT` -> the stored password was rejected.
+/// Largest file the editor opens. The backend enforces it while reading, so a
+/// bigger file is refused before it is ever held in memory.
+pub const MAX_EDIT_BYTES: u64 = 5 * 1024 * 1024;
+
 pub const SUDO_PASSWORD_REQUIRED: &str = "SUDO_PASSWORD_REQUIRED";
 pub const SUDO_PASSWORD_INCORRECT: &str = "SUDO_PASSWORD_INCORRECT";
 

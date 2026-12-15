@@ -12,6 +12,62 @@ use tauri::{AppHandle, Manager};
 
 const VAULT_SERVICE: &str = "com.servera.vault";
 const VAULT_KEY_USER: &str = "master-key";
+/// 12-byte nonce plus the 16-byte AES-GCM tag: the smallest possible vault.
+const MIN_VAULT_BYTES: usize = 12 + 16;
+
+/// What the OS keyring said about the master key.
+enum KeyringLookup {
+    Found([u8; 32]),
+    /// A clean "no such entry".
+    Missing,
+    /// An entry exists but does not hold a 256-bit key.
+    Invalid,
+    /// It could not be asked (locked, no daemon, access denied): says nothing
+    /// about whether a key is stored there.
+    Unavailable,
+}
+
+enum FileKey {
+    Found([u8; 32]),
+    Missing,
+    /// Present but unreadable or not a 256-bit key.
+    Invalid,
+}
+
+enum KeyAction {
+    Use([u8; 32]),
+    Create,
+    Fail(String),
+}
+
+fn decode_key(b64: &str) -> Option<[u8; 32]> {
+    let bytes = BASE64.decode(b64.trim()).ok()?;
+    <[u8; 32]>::try_from(bytes.as_slice()).ok()
+}
+
+fn decide_key(keyring: KeyringLookup, file: FileKey, may_create: bool) -> KeyAction {
+    if let KeyringLookup::Found(key) = keyring {
+        return KeyAction::Use(key);
+    }
+    match file {
+        FileKey::Found(key) => KeyAction::Use(key),
+        FileKey::Invalid => KeyAction::Fail(
+            "The vault key file exists but is unreadable or invalid; it has not been replaced".into(),
+        ),
+        FileKey::Missing => match keyring {
+            KeyringLookup::Invalid => KeyAction::Fail(
+                "The vault key stored in the OS keyring is invalid; it has not been replaced".into(),
+            ),
+            _ if may_create => KeyAction::Create,
+            KeyringLookup::Unavailable => KeyAction::Fail(
+                "The OS keyring could not be reached, so the vault key is unavailable. Unlock the keyring and try again".into(),
+            ),
+            _ => KeyAction::Fail(
+                "The vault key was not found in the OS keyring or the key file, so the existing vault cannot be decrypted".into(),
+            ),
+        },
+    }
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct VaultItem {
@@ -63,49 +119,70 @@ impl VaultManager {
     }
 
     /// Retrieve or securely initialize the 256-bit AES master key.
-    /// Prefers OS Keyring (Windows Credential Manager / macOS Keychain / Secret Service).
-    /// Gracefully falls back to a protected local key file if OS keyring is unavailable.
+    /// Prefers OS Keyring (Windows Credential Manager / macOS Keychain / Secret Service),
+    /// then a protected local key file if the keyring has no usable key.
+    ///
+    /// A new key is only ever generated when there is no vault yet. A keyring
+    /// that merely failed to answer (locked, daemon down) is not "no key":
+    /// minting a replacement then would strand every secret already encrypted
+    /// under the real one, so an existing vault with no readable key is an
+    /// error the user can retry, not a reason to start over.
     fn get_or_create_master_key(&self) -> Result<[u8; 32], String> {
-        // 1. Try OS Keyring
-        if let Ok(entry) = keyring::Entry::new(VAULT_SERVICE, VAULT_KEY_USER) {
-            if let Ok(b64_str) = entry.get_password() {
-                if let Ok(key_bytes) = BASE64.decode(b64_str.trim()) {
-                    if key_bytes.len() == 32 {
-                        let mut key = [0u8; 32];
-                        key.copy_from_slice(&key_bytes);
+        let entry = keyring::Entry::new(VAULT_SERVICE, VAULT_KEY_USER).ok();
+        let keyring_state = match entry.as_ref().map(|e| e.get_password()) {
+            Some(Ok(b64)) => decode_key(&b64).map_or(KeyringLookup::Invalid, KeyringLookup::Found),
+            Some(Err(keyring::Error::NoEntry)) => KeyringLookup::Missing,
+            Some(Err(_)) | None => KeyringLookup::Unavailable,
+        };
+        let file_state = match fs::read_to_string(&self.fallback_key_path) {
+            Ok(content) => decode_key(&content).map_or(FileKey::Invalid, FileKey::Found),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => FileKey::Missing,
+            Err(_) => FileKey::Invalid,
+        };
+
+        match decide_key(keyring_state, file_state, self.may_create_key()) {
+            KeyAction::Use(key) => Ok(key),
+            KeyAction::Fail(msg) => Err(msg),
+            KeyAction::Create => {
+                let mut key = [0u8; 32];
+                rand::thread_rng().fill_bytes(&mut key);
+                let b64_str = BASE64.encode(key);
+                if let Some(entry) = &entry {
+                    if entry.set_password(&b64_str).is_ok() {
                         return Ok(key);
                     }
                 }
-            }
-
-            // Key not found in keyring; generate a fresh one
-            let mut key = [0u8; 32];
-            rand::thread_rng().fill_bytes(&mut key);
-            let b64_str = BASE64.encode(&key);
-
-            if entry.set_password(&b64_str).is_ok() {
-                return Ok(key);
+                // Keyring unavailable: keep the key in a local file instead. If
+                // that cannot be written the vault would be unreadable next
+                // launch, so say so now rather than save into it.
+                self.write_fallback_key(&b64_str)
+                    .map_err(|e| format!("Could not store the vault key (keyring unavailable and key file not writable): {e}"))?;
+                Ok(key)
             }
         }
+    }
 
-        // 2. Fallback to local hidden key file if Keyring daemon is unavailable
-        if self.fallback_key_path.exists() {
-            if let Ok(content) = fs::read_to_string(&self.fallback_key_path) {
-                if let Ok(key_bytes) = BASE64.decode(content.trim()) {
-                    if key_bytes.len() == 32 {
-                        let mut key = [0u8; 32];
-                        key.copy_from_slice(&key_bytes);
-                        return Ok(key);
-                    }
-                }
-            }
+    /// True only while there is nothing yet encrypted that a new key would orphan.
+    fn may_create_key(&self) -> bool {
+        match fs::metadata(&self.vault_path) {
+            Ok(meta) => meta.len() == 0,
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
         }
+    }
 
-        let mut key = [0u8; 32];
-        rand::thread_rng().fill_bytes(&mut key);
-        let b64_str = BASE64.encode(&key);
-        let _ = fs::write(&self.fallback_key_path, &b64_str);
-        Ok(key)
+    /// Write the fallback key file, readable by its owner only on Unix.
+    /// `create_new` so an existing key file is never replaced.
+    fn write_fallback_key(&self, b64_key: &str) -> std::io::Result<()> {
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&self.fallback_key_path)?;
+        std::io::Write::write_all(&mut f, b64_key.as_bytes())?;
+        f.sync_all()
     }
 
     /// Load and decrypt all vault items from ~/.servera/vault.enc
@@ -115,9 +192,18 @@ impl VaultManager {
         }
 
         let data = fs::read(&self.vault_path).map_err(|e| format!("Failed to read vault file: {}", e))?;
-        if data.len() < 12 {
-            // File empty or corrupted
+        if data.is_empty() {
+            // Nothing was ever saved here; the next save writes it afresh.
             return Ok(vec![]);
+        }
+        if data.len() < MIN_VAULT_BYTES {
+            // Not a vault we wrote. Treating it as empty would let the next save
+            // overwrite whatever is left of it, so refuse and leave it alone.
+            return Err(format!(
+                "Vault file {} is truncated or corrupted ({} bytes); it has not been modified",
+                self.vault_path.display(),
+                data.len()
+            ));
         }
 
         let key_bytes = self.get_or_create_master_key()?;
@@ -163,7 +249,12 @@ impl VaultManager {
 
         // Atomic write via temporary file
         let tmp_path = self.vault_path.with_extension("tmp");
-        fs::write(&tmp_path, output).map_err(|e| format!("Failed to write temp vault: {}", e))?;
+        {
+            let mut f = fs::File::create(&tmp_path).map_err(|e| format!("Failed to write temp vault: {}", e))?;
+            std::io::Write::write_all(&mut f, &output).map_err(|e| format!("Failed to write temp vault: {}", e))?;
+            // Flushed before the rename, so a crash cannot leave an empty vault.enc.
+            f.sync_all().map_err(|e| format!("Failed to write temp vault: {}", e))?;
+        }
         fs::rename(&tmp_path, &self.vault_path).map_err(|e| format!("Failed to commit vault: {}", e))?;
 
         Ok(())
@@ -244,4 +335,56 @@ fn chrono_now_ms() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const K: [u8; 32] = [7; 32];
+    const OTHER: [u8; 32] = [9; 32];
+
+    fn is_use(a: &KeyAction, key: [u8; 32]) -> bool {
+        matches!(a, KeyAction::Use(k) if *k == key)
+    }
+
+    #[test]
+    fn a_keyring_key_wins() {
+        assert!(is_use(&decide_key(KeyringLookup::Found(K), FileKey::Found(OTHER), false), K));
+    }
+
+    #[test]
+    fn a_locked_keyring_never_mints_a_new_key_over_an_existing_vault() {
+        let a = decide_key(KeyringLookup::Unavailable, FileKey::Missing, false);
+        assert!(matches!(a, KeyAction::Fail(_)));
+        let a = decide_key(KeyringLookup::Missing, FileKey::Missing, false);
+        assert!(matches!(a, KeyAction::Fail(_)));
+    }
+
+    #[test]
+    fn the_key_file_is_used_when_the_keyring_has_nothing_usable() {
+        for kr in [KeyringLookup::Missing, KeyringLookup::Unavailable, KeyringLookup::Invalid] {
+            assert!(is_use(&decide_key(kr, FileKey::Found(K), false), K));
+        }
+    }
+
+    #[test]
+    fn a_key_is_created_only_when_there_is_no_vault_to_orphan() {
+        assert!(matches!(decide_key(KeyringLookup::Missing, FileKey::Missing, true), KeyAction::Create));
+        assert!(matches!(decide_key(KeyringLookup::Unavailable, FileKey::Missing, true), KeyAction::Create));
+    }
+
+    #[test]
+    fn a_corrupt_key_is_reported_not_replaced() {
+        assert!(matches!(decide_key(KeyringLookup::Missing, FileKey::Invalid, true), KeyAction::Fail(_)));
+        assert!(matches!(decide_key(KeyringLookup::Invalid, FileKey::Missing, true), KeyAction::Fail(_)));
+    }
+
+    #[test]
+    fn decode_key_requires_exactly_32_bytes() {
+        assert_eq!(decode_key(&BASE64.encode(K)), Some(K));
+        assert_eq!(decode_key(&format!("  {}\n", BASE64.encode(K))), Some(K));
+        assert_eq!(decode_key(&BASE64.encode([1u8; 16])), None);
+        assert_eq!(decode_key("not base64!"), None);
+    }
 }

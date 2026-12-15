@@ -897,6 +897,53 @@ async fn log_streams(app: &AppHandle, work: &str) {
     assert!(!tap.text().contains("top-secret"), "no password and no passwordless sudo: nothing must leak");
     println!("[log] elevated stream with the sudo password shows the root-only file; without it, EOF and no content");
 
+    // An elevated stream that keeps running, given the sudo password: it must
+    // not leave its remote command behind when the stream stops or the
+    // connection goes, and the password must never reach the log. GNU `tail -f`
+    // notices a closed output pipe by itself, so the command here is one that
+    // only ends when told to, as `journalctl -f` does.
+    //
+    // Older sudo (Ubuntu 20.04/22.04) does not give the command a pty of its own,
+    // and so has no hangup to pass on when the channel goes; the rig's newer
+    // sudo masks the leak unless that is switched off.
+    sh(TEST, None, "printf 'Defaults !use_pty # servera-livetest\\n' >> /etc/sudoers");
+    let idle_cmd = "echo elevated-ready; sleep 3607";
+    let idle = || sh(TEST, None, "ps -eo args | grep -c '[s]leep 3607'").parse::<usize>().unwrap_or(0);
+    let tap = Tap::new(app, "log-stream:live-log-6");
+    let stream = ok(
+        "open long-running elevated stream",
+        conn.open_log_stream(app.clone(), "live-log-6".into(), idle_cmd, true, Some("testpass"), || {}),
+    )
+    .await;
+    tap.until_text("elevated-ready").await;
+    eventually("the elevated remote command is running", 10, || idle() >= 1).await;
+    assert!(!tap.text().contains("testpass"), "the sudo password must never be echoed into the log: {:?}", tap.text());
+    drop(stream);
+    eventually("stopping an elevated stream ends its remote command", 10, || idle() == 0).await;
+
+    // The connection going away (what closing the app does) must end it too.
+    let target = DialTarget {
+        ip: "127.0.0.1",
+        port: TEST_PORT,
+        user: "testuser",
+        password: Some("testpass"),
+        private_key: None,
+        proxy_jump: None,
+    };
+    let doomed = ok("dial for disconnect", RusshExecConn::dial(&target, app, "live-log-doomed", Some(RemoteOs::Linux), false)).await;
+    let tap = Tap::new(app, "log-stream:live-log-7");
+    let _kept = ok(
+        "open elevated stream on it",
+        doomed.open_log_stream(app.clone(), "live-log-7".into(), idle_cmd, true, Some("testpass"), || {}),
+    )
+    .await;
+    tap.until_text("elevated-ready").await;
+    eventually("the elevated remote command is running again", 10, || idle() >= 1).await;
+    doomed.disconnect().await;
+    eventually("disconnecting ends the elevated remote command", 10, || idle() == 0).await;
+    sh(TEST, None, "sed -i '/# servera-livetest/d' /etc/sudoers");
+    println!("[log] elevated stream with a password (sudo without use_pty): nothing echoed, remote command ends on stop and on disconnect");
+
     // A stream on a connection of its own keeps that connection alive.
     let before = sshd_sessions(TEST).len();
     let target = DialTarget {

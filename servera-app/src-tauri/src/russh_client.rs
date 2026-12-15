@@ -245,6 +245,47 @@ impl RusshPtySession {
     }
 }
 
+/// What the elevated log stream's remote shell prints when `sudo` needs no
+/// password, and what `sudo` itself prints when it does (its prompt): the cue
+/// for whether, and when, the password can safely be sent.
+const SUDO_READY_MARKER: &str = "__SERVERA_SUDO_READY__";
+const SUDO_PROMPT_MARKER: &str = "__SERVERA_SUDO_PROMPT__";
+
+/// Read from `channel` until the remote side reports where sudo stands.
+/// `Ok(true)`: sudo is asking for the password. `Ok(false)`: it needs none.
+/// Anything before the marker (a banner, an `stty` error) is discarded, or,
+/// when the command ends without reaching one, reported.
+async fn wait_for_sudo(channel: &mut russh::Channel<client::Msg>) -> Result<bool, String> {
+    let mut seen: Vec<u8> = Vec::new();
+    let waited = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match channel.wait().await {
+                Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
+                    seen.extend_from_slice(&data);
+                    let text = String::from_utf8_lossy(&seen);
+                    if text.contains(SUDO_PROMPT_MARKER) {
+                        return Some(true);
+                    }
+                    if text.contains(SUDO_READY_MARKER) {
+                        return Some(false);
+                    }
+                }
+                Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => return None,
+                Some(_) => {}
+            }
+        }
+    })
+    .await;
+    if let Ok(Some(needs_password)) = waited {
+        return Ok(needs_password);
+    }
+    let said = String::from_utf8_lossy(&seen).trim().to_string();
+    Err(format!(
+        "Could not start the elevated stream; no password was sent{}",
+        if said.is_empty() { String::new() } else { format!(": {said}") }
+    ))
+}
+
 // ── Dialing: one hop, or a ProxyJump chain of them ─────────────────────────
 
 /// One jump host in a ProxyJump chain: where it is, who to log in as, and the
@@ -923,14 +964,49 @@ impl RusshExecConn {
         let password = sudo_password.or(self.sudo_password.as_deref());
         match (elevate, password) {
             (true, Some(pw)) => {
-                let wrapped = format!("sudo -S -p '' -- sh -c {}", shell_escape(command));
-                channel.exec(true, wrapped.as_bytes()).await.map_err(|e| e.to_string())?;
+                // On a pty, and not a bare exec channel. Without one nothing
+                // tells the command the channel is gone: sshd just closes its
+                // pipes, so an idle `journalctl -f` (or a `tail -f` on a quiet
+                // file, on older tails) keeps running as root until it next
+                // writes - for ever, if the log is quiet. With one, closing the
+                // channel hangs up the terminal and the whole command goes.
+                //
+                // A pty echoes what it is sent, though, which would put the
+                // password in the log. So echo is switched off first, on the
+                // server, and the password is held back until sudo itself asks
+                // for it (its prompt is the marker below). If echo cannot be
+                // switched off, no password is ever sent. When sudo needs no
+                // password (cached, or passwordless) it is not sent one.
+                let cmd = shell_escape(command);
+                let inner = format!(
+                    "stty -echo || exit 1; \
+                     if sudo -n true 2>/dev/null; then printf '{SUDO_READY_MARKER}\\n'; exec sudo -n -- sh -c {cmd}; fi; \
+                     exec sudo -S -p '{SUDO_PROMPT_MARKER}' -- sh -c {cmd}"
+                );
                 channel
-                    .data_bytes(format!("{}
-", pw).into_bytes())
+                    .request_pty(false, "xterm-256color", 200, 50, 0, 0, &[])
                     .await
                     .map_err(|e| e.to_string())?;
-                channel.eof().await.map_err(|e| e.to_string())?;
+                channel
+                    .exec(true, format!("sh -c {}", shell_escape(&inner)).as_bytes())
+                    .await
+                    .map_err(|e| e.to_string())?;
+                match wait_for_sudo(&mut channel).await {
+                    Ok(true) => {
+                        // The trailing ^D ends sudo's input if it asks again (a
+                        // wrong password), so it fails and the stream ends
+                        // instead of waiting for a password that will not come.
+                        channel
+                            .data_bytes(format!("{}\n\u{4}", pw).into_bytes())
+                            .await
+                            .map_err(|e| e.to_string())?;
+                    }
+                    Ok(false) => {}
+                    Err(e) => {
+                        let _ = channel.close().await;
+                        return Err(e);
+                    }
+                }
             }
             (true, None) => {
                 let wrapped = format!("sudo -n -- sh -c {}", shell_escape(command));
@@ -994,6 +1070,18 @@ impl RusshExecConn {
         });
 
         Ok(LogStream { _stop: stop_tx })
+    }
+
+    /// Say goodbye to the server: an SSH disconnect on the target and then on
+    /// each jump host (last-dialed first), which ends every channel riding on
+    /// them — PTYs, log streams, tunnels. Used on app exit, where there is no
+    /// time to let each task close its own channel. Errors are ignored: the
+    /// connection may already be gone.
+    pub async fn disconnect(&self) {
+        let _ = self.handle.disconnect(russh::Disconnect::ByApplication, "", "").await;
+        for jump in self._jumps.iter().rev() {
+            let _ = jump.disconnect(russh::Disconnect::ByApplication, "", "").await;
+        }
     }
 
     /// Mirrors `SshExecConn::set_sudo_password` — called on the freshly

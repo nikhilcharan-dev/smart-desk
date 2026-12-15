@@ -55,6 +55,10 @@ export default function TermHub() {
     };
 
     const handleDisconnect = (profileId) => {
+        // Dropping the pane from React state alone leaves the PTY and the SSH
+        // connection open on the backend. Every pane for a profile shares the
+        // session id `term-<profileId>`, so one close covers them all.
+        invoke("close_ssh_session", { sessionId: `term-${profileId}` }).catch(() => {});
         setConnectionStates(prev => ({ ...prev, [profileId]: 'idle' }));
         setPanes(prev => prev.filter(p => p.profile?.id !== profileId));
     };
