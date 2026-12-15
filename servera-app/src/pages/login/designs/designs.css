@@ -1,0 +1,187 @@
+/* =========================================================
+   Shared by every login layout (Spotlight / Workspace / Constellation)
+   ========================================================= */
+
+.ld-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  user-select: none;
+}
+
+.ld-brand img {
+  object-fit: contain;
+  filter: drop-shadow(0 4px 18px rgba(79, 124, 255, 0.35));
+}
+
+.ld-brand-word {
+  font-family: var(--font-heading);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text-main);
+  line-height: 1;
+}
+
+.ld-mark {
+  background: rgba(79, 124, 255, 0.28);
+  color: #fff;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+/* ── Layout switcher (user-selectable login layout, lives in the titlebar strip) ── */
+.ld-switcher {
+  position: fixed;
+  top: 5px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1001;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 24px;
+  padding: 2px 3px 2px 8px;
+  background: rgba(20, 24, 36, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  backdrop-filter: blur(10px);
+}
+
+.ld-switcher-icon {
+  color: var(--text-muted);
+  margin-right: 4px;
+}
+
+.ld-switcher button {
+  height: 18px;
+  padding: 0 9px;
+  background: transparent;
+  border: none;
+  border-radius: 999px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-family: var(--font-ui);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.ld-switcher button:hover {
+  color: var(--text-main);
+}
+
+.ld-switcher button.active {
+  background: rgba(79, 124, 255, 0.22);
+  color: #fff;
+}
+
+/* ── Small buttons used by gateway rows in every layout ── */
+.ld-icon-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.ld-icon-btn:hover {
+  color: var(--text-main);
+  border-color: var(--border);
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.ld-icon-btn.danger:hover {
+  color: var(--accent-danger);
+  border-color: rgba(255, 92, 92, 0.3);
+  background: rgba(255, 92, 92, 0.12);
+}
+
+.ld-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-family: var(--font-ui);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.ld-btn:hover {
+  color: var(--text-main);
+  border-color: var(--text-muted);
+}
+
+.ld-btn--primary {
+  background: rgba(79, 124, 255, 0.12);
+  border-color: rgba(79, 124, 255, 0.3);
+  color: #8fadff;
+}
+
+.ld-btn--primary:hover {
+  background: rgba(79, 124, 255, 0.22);
+  border-color: var(--accent-primary);
+  color: #fff;
+}
+
+.ld-btn--danger {
+  background: rgba(255, 92, 92, 0.08);
+  border-color: rgba(255, 92, 92, 0.25);
+  color: #ff7b7b;
+}
+
+.ld-btn--danger:hover {
+  background: rgba(255, 92, 92, 0.16);
+  border-color: rgba(255, 92, 92, 0.5);
+  color: #ff9a9a;
+}
+
+.ld-gw-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ld-gw-confirm {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-right: 2px;
+}
+
+@keyframes ldPulse {
+  0% { box-shadow: 0 0 0 0 currentColor; opacity: 1; }
+  70% { box-shadow: 0 0 0 7px transparent; opacity: 1; }
+  100% { box-shadow: 0 0 0 0 transparent; opacity: 1; }
+}
+
+@keyframes ldRise {
+  from { opacity: 0; transform: translateY(14px) scale(0.985); filter: blur(6px); }
+  to { opacity: 1; transform: none; filter: blur(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-root *, .ws-root *, .cn-root * {
+    animation-duration: 0.001s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001s !important;
+  }
+}
+
+@media (max-width: 760px) {
+  .ld-switcher button { padding: 0 6px; font-size: 10px; }
+}
