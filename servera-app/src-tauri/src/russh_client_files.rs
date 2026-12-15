@@ -20,7 +20,7 @@
 //! fields.
 
 use super::*;
-use crate::ssh_client::{ps_escape, FileNode};
+use crate::ssh_client::{ps_escape, FileNode, MAX_EDIT_BYTES};
 use base64::Engine as _;
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::client::{Config as SftpConfig, SftpSession};
@@ -85,6 +85,13 @@ fn strict(out: CmdOutput) -> Result<String, String> {
     }
     let err = out.stderr.trim();
     Err(if err.is_empty() { format!("Command failed (exit {})", out.code) } else { err.to_string() })
+}
+
+/// Exit status the elevated read uses to say "over the size cap".
+const EXIT_TOO_LARGE: i32 = 77;
+
+fn too_large_for_editor(path: &str) -> String {
+    format!("{path} is larger than {} MB and is too large to open in the editor", MAX_EDIT_BYTES / (1024 * 1024))
 }
 
 fn unix_millis() -> u128 {
@@ -449,9 +456,26 @@ impl RusshExecConn {
 
     // ── Small reads and writes ────────────────────────────────────────────────
 
+    /// Read a file for the editor. At most `MAX_EDIT_BYTES` are ever pulled off
+    /// the server: a bigger file is refused instead of being loaded whole into
+    /// memory first and rejected afterwards.
     pub async fn sftp_read(&self, path: &str) -> Result<Vec<u8>, String> {
         self.with_sudo_fallback(
-            self.sftp_call(|s| async move { s.read(path).await }),
+            async {
+                let bytes = self
+                    .sftp_call(|s| async move {
+                        let file = s.open(path).await?;
+                        let mut buf = Vec::new();
+                        // One byte past the cap tells "exactly at the cap" from "over it".
+                        file.take(MAX_EDIT_BYTES + 1).read_to_end(&mut buf).await?;
+                        Ok(buf)
+                    })
+                    .await?;
+                if bytes.len() as u64 > MAX_EDIT_BYTES {
+                    return Err(too_large_for_editor(path));
+                }
+                Ok(bytes)
+            },
             self.sftp_read_sudo(path),
         )
         .await
@@ -459,15 +483,30 @@ impl RusshExecConn {
 
     /// Elevated read. The command channel is a text stream, so the bytes come
     /// back base64-encoded to survive binary content and any locale mangling.
+    /// The size is checked first, on the server, so an oversized file is never
+    /// streamed back just to be thrown away.
     async fn sftp_read_sudo(&self, path: &str) -> Result<Vec<u8>, String> {
         if self.remote_os == RemoteOs::Windows {
             return Err(format!("Cannot read {}: permission denied", path));
         }
-        let encoded = strict(self.sudo_full(&format!("base64 {}", shell_escape(path))).await?)?;
+        let p = shell_escape(path);
+        let inner = format!(
+            "sz=$(stat -c%s -- {p} 2>/dev/null || stat -f%z -- {p}) || exit 1; \
+             [ \"$sz\" -le {MAX_EDIT_BYTES} ] || exit {EXIT_TOO_LARGE}; base64 < {p}"
+        );
+        let out = self.sudo_full(&format!("sh -c {}", shell_escape(&inner))).await?;
+        if out.code == EXIT_TOO_LARGE {
+            return Err(too_large_for_editor(path));
+        }
+        let encoded = strict(out)?;
         let stripped: String = encoded.chars().filter(|c| !c.is_whitespace()).collect();
-        base64::engine::general_purpose::STANDARD
+        let bytes = base64::engine::general_purpose::STANDARD
             .decode(stripped)
-            .map_err(|e| format!("Could not decode elevated read of {}: {}", path, e))
+            .map_err(|e| format!("Could not decode elevated read of {}: {}", path, e))?;
+        if bytes.len() as u64 > MAX_EDIT_BYTES {
+            return Err(too_large_for_editor(path));
+        }
+        Ok(bytes)
     }
 
     /// Replace a file's contents (the editor's save).
@@ -482,17 +521,7 @@ impl RusshExecConn {
     /// which a rename over the target would not keep.
     pub async fn sftp_write(&self, path: &str, content: &[u8]) -> Result<(), String> {
         match self.remote_os {
-            RemoteOs::Windows => {
-                self.sftp_call(|s| async move {
-                    // CREATE | TRUNCATE | WRITE. `SftpSession::write` opens with
-                    // WRITE alone, which leaves the old tail behind a shorter file.
-                    let mut file = s.create(path).await?;
-                    file.write_all(content).await?;
-                    file.shutdown().await?;
-                    Ok(())
-                })
-                .await
-            }
+            RemoteOs::Windows => self.write_staged_windows(path, content).await,
             _ => self.write_staged(path, content, false).await,
         }
     }
@@ -501,27 +530,45 @@ impl RusshExecConn {
     /// login user first.
     pub async fn sftp_write_sudo(&self, path: &str, content: &[u8]) -> Result<(), String> {
         match self.remote_os {
-            RemoteOs::Windows => {
-                let temp_path = format!("C:\\Windows\\Temp\\servera_upload_{}", unix_millis());
-                let sftp = self.open_sftp(false).await?;
-                let staged = async {
-                    let mut file = sftp.create(temp_path.as_str()).await.map_err(|e| e.to_string())?;
-                    file.write_all(content).await.map_err(|e| e.to_string())?;
-                    file.shutdown().await.map_err(|e| e.to_string())
-                }
-                .await;
-                let _ = sftp.close().await;
-                staged?;
-                let cmd = format!(
-                    "powershell -NoProfile -Command \"Copy-Item -Path {} -Destination {} -Force; Remove-Item {}\"",
-                    ps_escape(&temp_path),
-                    ps_escape(path),
-                    ps_escape(&temp_path)
-                );
-                self.exec_command(&cmd).await.map(|_| ())
-            }
+            RemoteOs::Windows => self.write_staged_windows(path, content).await,
             _ => self.write_staged(path, content, true).await,
         }
+    }
+
+    /// Windows counterpart of `write_staged`: the new bytes go to a temp file
+    /// first, and only a complete copy is put over the target (`Copy-Item`
+    /// rewrites it in place, keeping its ACL). Truncating the target and then
+    /// streaming into it, as this used to, left it empty or cut short whenever
+    /// the transfer died part-way.
+    async fn write_staged_windows(&self, path: &str, content: &[u8]) -> Result<(), String> {
+        let temp_path = format!("C:\\Windows\\Temp\\servera_upload_{}", unix_millis());
+        let sftp = self.open_sftp(false).await?;
+        let staged = async {
+            let mut file = sftp.create(temp_path.as_str()).await.map_err(|e| e.to_string())?;
+            file.write_all(content).await.map_err(|e| e.to_string())?;
+            file.shutdown().await.map_err(|e| e.to_string())?;
+            let size = sftp.metadata(temp_path.as_str()).await.map_err(|e| e.to_string())?.len();
+            if size != content.len() as u64 {
+                return Err(format!(
+                    "The staged copy is {size} bytes, not {}; the file was left untouched",
+                    content.len()
+                ));
+            }
+            Ok(())
+        }
+        .await;
+        let _ = sftp.close().await;
+        if let Err(e) = staged {
+            let rm = format!("powershell -NoProfile -Command \"Remove-Item {} -Force -ErrorAction SilentlyContinue\"", ps_escape(&temp_path));
+            let _ = tokio::time::timeout(Duration::from_secs(10), self.exec_command(&rm)).await;
+            return Err(format!("The new contents did not reach the server ({e}); the file was not changed"));
+        }
+        let cmd = format!(
+            "powershell -NoProfile -Command \"try {{ Copy-Item -LiteralPath {t} -Destination {d} -Force -ErrorAction Stop }} finally {{ Remove-Item -LiteralPath {t} -Force -ErrorAction SilentlyContinue }}\"",
+            t = ps_escape(&temp_path),
+            d = ps_escape(path)
+        );
+        self.exec_command(&cmd).await.map(|_| ())
     }
 
     /// Stage `content` in /tmp, then `cat` it over `path` on the remote host:
