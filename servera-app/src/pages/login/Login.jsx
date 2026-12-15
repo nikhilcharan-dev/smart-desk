@@ -9,7 +9,12 @@ import ImportWizard from "../../components/Onboarding/ImportWizard";
 import GatewayEditor from "./GatewayEditor";
 import Modal from "../../components/Common/Modal";
 import WindowControls from "../../components/Common/WindowControls";
-import { Download, Plus, Server, Pencil, Trash2, Key, Lock, ShieldCheck, Waypoints, Globe, User, Hash, Tag, LayoutList, LayoutGrid, Monitor, Laptop, ChevronRight, Shield } from "lucide-react";
+import { Download, Plus, Server, Pencil, Trash2, Key, Lock, ShieldCheck, Waypoints, Globe, User, Hash, Tag, LayoutList, LayoutGrid, ChevronRight, Shield } from "lucide-react";
+import { OsIcon, DesignSwitcher } from "./designs/shared";
+import Spotlight from "./designs/Spotlight";
+import Workspace from "./designs/Workspace";
+import Constellation from "./designs/Constellation";
+import "./designs/designs.css";
 
 const WG_STATUS_LABELS = {
     starting: "Starting…",
@@ -77,44 +82,6 @@ function LabeledInput({ icon: Icon, label, children }) {
     );
 }
 
-/* ───────── Modern Server Monograms (Option 3) ───────── */
-
-function OsIcon({ os, name = "", size = 16 }) {
-    if (name) {
-        const cleaned = name.trim().replace(/[^a-zA-Z0-9_\-\s]/g, "");
-        const words = cleaned.split(/[-_\s.]+/).filter(Boolean);
-        let initials = "";
-        if (words.length >= 2) {
-            initials = (words[0][0] + words[1][0]).toUpperCase();
-        } else if (cleaned.length >= 2) {
-            initials = cleaned.slice(0, 2).toUpperCase();
-        } else if (cleaned.length === 1) {
-            initials = cleaned.toUpperCase();
-        }
-
-        if (initials) {
-            return (
-                <span
-                    style={{
-                        fontFamily: "'Oxanium', 'Space Grotesk', system-ui, sans-serif",
-                        fontWeight: 800,
-                        fontSize: `${Math.round(size * 0.72)}px`,
-                        letterSpacing: "0.5px",
-                        lineHeight: 1,
-                        userSelect: "none",
-                    }}
-                >
-                    {initials}
-                </span>
-            );
-        }
-    }
-
-    if (os === "windows") return <Monitor size={size} />;
-    if (os === "darwin") return <Laptop size={size} />;
-    return <Server size={size} />;
-}
-
 /* ───────── Color Picker (for profiles) ───────── */
 
 const PROFILE_COLORS = ["#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899", "#06b6d4", "#84cc16"];
@@ -135,6 +102,15 @@ function ColorPicker({ value, onChange }) {
     );
 }
 
+/* ───────── Layout + recents persistence ───────── */
+
+const RECENT_KEY = "loginRecent";
+const DESIGN_KEY = "loginDesign";
+
+function readRecent() {
+    try { return JSON.parse(localStorage.getItem(RECENT_KEY)) || {}; } catch { return {}; }
+}
+
 /* ───────── Main Component ───────── */
 
 export default function ConnectionHub({ isEntering, setConnected, setUser: setGlobalUser, setIp: setGlobalIp, setProfileName, setHostFingerprint, user, ip, setIsConnecting, setProfileId, setConnPort, setConnPassword, setConnPrivateKey, setConnProxyJump }) {
@@ -152,6 +128,8 @@ export default function ConnectionHub({ isEntering, setConnected, setUser: setGl
     const [wgStatus, setWgStatus] = useState(null); // live WireGuard gateway status from the backend
     const [editingGateway, setEditingGateway] = useState(null); // the saved gateway profile being edited
     const [confirmRemoveId, setConfirmRemoveId] = useState(null); // gateway awaiting "Remove?" confirmation
+    const [design, setDesign] = useState(() => localStorage.getItem(DESIGN_KEY) || "spotlight");
+    const [recent, setRecent] = useState(readRecent); // profile id -> last successful connect (ms)
 
     const [formData, setFormData] = useState({
         id: "",
@@ -330,6 +308,9 @@ export default function ConnectionHub({ isEntering, setConnected, setUser: setGl
             if (setConnPassword) setConnPassword("");
             if (setConnPrivateKey) setConnPrivateKey(profile.private_key_path || "");
             if (setConnProxyJump) setConnProxyJump(profile.proxy_jump || "");
+            const next = { ...readRecent(), [profile.id]: Date.now() };
+            localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+            setRecent(next);
             setConnected(true);
         } catch (err) {
             const hint = !navigator.onLine ? " (your machine reports no network connection)" : "";
@@ -605,12 +586,148 @@ export default function ConnectionHub({ isEntering, setConnected, setUser: setGl
         );
     };
 
+    /* ─── Derived data shared by every layout ─── */
+
+    const regularProfiles = profiles.filter(p => !p.tags?.includes("gateway"));
+    const gatewayRows = profiles.filter(p => p.wg_config || p.tags?.includes("gateway")).map(p => {
+        const isWg = !!p.wg_config;
+        const live = isWg && (wgStatus?.profileId === p.id || (wgStatus?.endpoint && p.wg_config?.endpoint && wgStatus.endpoint === p.wg_config.endpoint)) ? wgStatus : null;
+        const isWgActive = !!live && live.status !== "stopped" && live.status !== "error";
+        const isSshActive = tunnels.some(t => t.id.includes(p.ip) || (p.id && t.id.includes(p.id)));
+        const isActive = isWg ? isWgActive : isSshActive;
+        const isErrored = live?.status === "error";
+        return {
+            p,
+            isWg,
+            isActive,
+            isErrored,
+            statusLabel: live ? (WG_STATUS_LABELS[live.status] || live.status) : (isActive ? "Active" : "Saved"),
+            detail: (isWg ? `WireGuard: ${p.wg_config.endpoint}` : `SSH Gateway: ${p.ip}`) + (live?.message ? ` — ${live.message}` : ""),
+            forwards: p.tunnels?.length || live?.forwards?.length || 0,
+        };
+    });
+    const manualTunnels = tunnels.filter(t => !profiles.some(p => t.id.includes(p.ip)));
+
+    const goTab = (tab) => {
+        if (tab === "quick") { switchToQuick(); return; }
+        setActiveTab(tab);
+        setIsEditing(false);
+        setError("");
+        if (tab === "gateways") { setEditingGateway(null); setConfirmRemoveId(null); }
+    };
+
+    const startNewProfile = () => { resetForm(); setIsEditing(true); };
+    const cancelEdit = () => { setIsEditing(false); resetForm(); };
+
+    // Quick Connect with the target already typed in (used by the Spotlight search bar).
+    const prefillQuick = ({ user: u, ip: host, port }) => {
+        switchToQuick();
+        setFormData(prev => ({ ...prev, user: u || prev.user, ip: host, port: port || "22" }));
+    };
+
+    const startGateway = async (p) => {
+        try {
+            await invoke("start_gateway_from_profile", { profileId: p.id });
+            loadTunnels();
+            loadWgStatus();
+        } catch (err) {
+            setError("Failed to start gateway: " + err);
+        }
+    };
+
+    const stopGateways = async () => {
+        try {
+            await invoke("stop_all_tunnels");
+            loadTunnels();
+            loadWgStatus();
+        } catch (err) {
+            setError("Failed to stop gateway: " + err);
+        }
+    };
+
+    const renderGatewayEditor = () => {
+        const g = editingGateway;
+        if (!g) return null;
+        const wgLive = g.wg_config && (wgStatus?.profileId === g.id || (wgStatus?.endpoint && wgStatus.endpoint === g.wg_config.endpoint)) ? wgStatus : null;
+        const running = g.wg_config
+            ? !!wgLive && wgLive.status !== "stopped" && wgLive.status !== "error"
+            : tunnels.some(t => t.id.includes(g.ip) || t.id.includes(g.id));
+        return (
+            <GatewayEditor
+                key={g.id}
+                gateway={g}
+                isActive={running}
+                onSaved={() => { setEditingGateway(null); loadProfiles(); }}
+                onCancel={() => setEditingGateway(null)}
+            />
+        );
+    };
+
+    const importModal = (
+        <Modal
+            isOpen={showImportWizard}
+            type="custom"
+            title={wizardMode === "gateway" ? "Establish Gateway Tunnels" : "SSH Config Import"}
+            onCancel={() => setShowImportWizard(false)}
+            footer={null}
+            actions={[]}
+        >
+            <ImportWizard
+                mode={wizardMode}
+                initialPath={preSelectedPath}
+                onComplete={() => {
+                    setShowImportWizard(false);
+                    setPreSelectedPath(null);
+                    if (wizardMode === "gateway") {
+                        loadTunnels();
+                        setActiveTab("gateways");
+                    } else {
+                        loadProfiles();
+                    }
+                }}
+                onCancel={() => setShowImportWizard(false)}
+            />
+        </Modal>
+    );
+
+    const changeDesign = (id) => {
+        setDesign(id);
+        localStorage.setItem(DESIGN_KEY, id);
+    };
+    const switcher = <DesignSwitcher value={design} onChange={changeDesign} />;
+
+    const ctx = {
+        isEntering, isLoading, error, setError,
+        tab: activeTab, goTab, isEditing, formData,
+        profiles: regularProfiles, recent,
+        gateways: gatewayRows, manualTunnels, wgStatus,
+        connect: handleProfileConnect, edit: openEdit, remove: handleDelete,
+        startNewProfile, cancelEdit, prefillQuick,
+        openImport: handleOpenImport, importGateway: handleImportGateway,
+        startGateway, stopGateways, stopTunnel: handleStopTunnel,
+        confirmRemoveId, setConfirmRemoveId, removeGateway: handleRemoveGateway,
+        editingGateway, setEditingGateway, renderGatewayEditor,
+        renderForm,
+    };
+
+    if (design !== "classic") {
+        const Layout = { spotlight: Spotlight, workspace: Workspace, constellation: Constellation }[design] || Spotlight;
+        return (
+            <>
+                <Layout ctx={ctx} />
+                {switcher}
+                {importModal}
+            </>
+        );
+    }
+
     return (
         <div className={`login-wrapper${isEntering ? " login-entering" : ""}`}>
             <div className="login-window-titlebar" data-tauri-drag-region>
                 <div className="login-window-title">Servera</div>
                 <WindowControls />
             </div>
+            {switcher}
             <div className="login-header" data-tauri-drag-region>
                 <div style={{ display: "flex", alignItems: "center", gap: "24px", justifyContent: "center" }}>
                     <img src={logo} alt="Servera Logo" style={{ width: 100, height: 100 }} />
@@ -751,22 +868,7 @@ export default function ConnectionHub({ isEntering, setConnected, setUser: setGl
                 })()}
 
                 {/* GATEWAYS */}
-                {activeTab === "gateways" && !isEditing && editingGateway && (() => {
-                    const g = editingGateway;
-                    const wgLive = g.wg_config && (wgStatus?.profileId === g.id || (wgStatus?.endpoint && wgStatus.endpoint === g.wg_config.endpoint)) ? wgStatus : null;
-                    const running = g.wg_config
-                        ? !!wgLive && wgLive.status !== "stopped" && wgLive.status !== "error"
-                        : tunnels.some(t => t.id.includes(g.ip) || t.id.includes(g.id));
-                    return (
-                        <GatewayEditor
-                            key={g.id}
-                            gateway={g}
-                            isActive={running}
-                            onSaved={() => { setEditingGateway(null); loadProfiles(); }}
-                            onCancel={() => setEditingGateway(null)}
-                        />
-                    );
-                })()}
+                {activeTab === "gateways" && !isEditing && editingGateway && renderGatewayEditor()}
 
                 {activeTab === "gateways" && !isEditing && !editingGateway && (
                     <div className="gateways-view">
@@ -894,30 +996,7 @@ export default function ConnectionHub({ isEntering, setConnected, setUser: setGl
                 {(activeTab === "quick" || isEditing) && renderForm()}
             </div>
 
-            <Modal
-                isOpen={showImportWizard}
-                type="custom"
-                title={wizardMode === "gateway" ? "Establish Gateway Tunnels" : "SSH Config Import"}
-                onCancel={() => setShowImportWizard(false)}
-                footer={null}
-                actions={[]}
-            >
-                <ImportWizard
-                    mode={wizardMode}
-                    initialPath={preSelectedPath}
-                    onComplete={() => {
-                        setShowImportWizard(false);
-                        setPreSelectedPath(null);
-                        if (wizardMode === "gateway") {
-                            loadTunnels();
-                            setActiveTab("gateways");
-                        } else {
-                            loadProfiles();
-                        }
-                    }}
-                    onCancel={() => setShowImportWizard(false)}
-                />
-            </Modal>
+            {importModal}
         </div>
     );
 }
