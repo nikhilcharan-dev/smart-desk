@@ -626,12 +626,12 @@ async fn check_path_exists(state: State<'_, AppState>, session_id: Option<String
 
 #[tauri::command]
 fn local_read_file(path: String) -> Result<Vec<u8>, String> {
-    std::fs::read(path).map_err(|e| e.to_string())
+    local_ops::read_capped(&path, ssh_client::MAX_EDIT_BYTES)
 }
 
 #[tauri::command]
 fn local_write_file(path: String, content: Vec<u8>) -> Result<(), String> {
-    std::fs::write(path, content).map_err(|e| e.to_string())
+    local_ops::write_atomic(&path, &content)
 }
 
 #[tauri::command]
@@ -753,7 +753,7 @@ async fn query_ai_chat(app: AppHandle, messages: Vec<ChatMessage>) -> Result<Str
 }
 
 #[tauri::command]
-async fn stream_ai_chat(app: AppHandle, messages: Vec<ChatMessage>) -> Result<(), String> {
+async fn stream_ai_chat(app: AppHandle, messages: Vec<ChatMessage>, stream_id: Option<String>) -> Result<(), String> {
     let config = AiConfigManager::new(&app).load();
     if !config.enabled {
         return Err("AI features are disabled. Configure an AI endpoint in Settings.".into());
@@ -763,7 +763,7 @@ async fn stream_ai_chat(app: AppHandle, messages: Vec<ChatMessage>) -> Result<()
         .map(|m| ai_provider::ProviderMessage { role: m.role, content: m.content })
         .collect();
 
-    ai_provider::stream_chat(&app, &config, msgs).await
+    ai_provider::stream_chat(&app, stream_id.as_deref(), &config, msgs).await
 }
 
 /* =========================
@@ -1639,6 +1639,52 @@ async fn fleet_run_command(
 }
 
 /* =========================
+   SHUTDOWN
+   ========================= */
+
+/// Everything that holds a resource on a remote host or on this machine, let go
+/// of in order, when the app exits. The process ending closes the sockets
+/// anyway, but abruptly: no SSH disconnect is sent, so a server learns of it
+/// from a dropped TCP connection rather than a goodbye, and the managed
+/// `AppState` is never dropped on this platform, so none of the `Drop`-based
+/// cleanup (tunnel forwards, log streams, PTY channels) would run at all.
+fn shutdown_all(app: &AppHandle) {
+    let state = app.state::<AppState>();
+
+    // Streams, tunnels and terminals first: dropping each is its stop signal.
+    state.log_streams.lock().unwrap_or_else(|p| p.into_inner()).clear();
+    state.russh_tunnels.lock().unwrap_or_else(|p| p.into_inner()).clear();
+    state.russh_ptys.lock().unwrap_or_else(|p| p.into_inner()).clear();
+    state.mfa_channels.lock().unwrap_or_else(|p| p.into_inner()).clear();
+    state.host_key_channels.lock().unwrap_or_else(|p| p.into_inner()).clear();
+
+    // Then the connections themselves, all at once and bounded: a host that has
+    // stopped answering must not keep the window from closing. Done before the
+    // WireGuard gateway goes, since a session may be riding on it.
+    let conns: Vec<RusshExecConn> = state
+        .conns
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .drain()
+        .map(|(_, conn)| conn)
+        .collect();
+    if !conns.is_empty() {
+        tauri::async_runtime::block_on(async move {
+            let mut closing = tokio::task::JoinSet::new();
+            for conn in conns {
+                closing.spawn(async move { conn.disconnect().await });
+            }
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                while closing.join_next().await.is_some() {}
+            })
+            .await;
+        });
+    }
+
+    wireguard::stop_gateway(app, &state.wireguard);
+}
+
+/* =========================
    MAIN
    ========================= */
 
@@ -1748,8 +1794,7 @@ fn main() {
         .expect("error while running tauri application")
         .run(|app_handle, event| {
             if let tauri::RunEvent::Exit = event {
-                let state = app_handle.state::<AppState>();
-                wireguard::stop_gateway(app_handle, &state.wireguard);
+                shutdown_all(app_handle);
             }
         });
 }

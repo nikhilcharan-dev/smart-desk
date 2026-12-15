@@ -213,7 +213,8 @@ export default function LogViewer({ profileId, ip, user, port, password, private
                 stopStream();
                 return;
             }
-            const newLines = data.split('\n').filter(l => l.length > 0);
+            // A PTY-backed stream ends its lines with \r\n.
+            const newLines = data.split(/\r?\n/).filter(l => l.length > 0);
             if (newLines.length > 0) {
                 setLines(prev => {
                     const combined = [...prev, ...newLines];
@@ -388,18 +389,23 @@ ${contextLines}`;
         let unlistenChunk;
         let unlistenDone;
 
+        // The terminal chat listens on the bare ai-response-* events. A stream id
+        // gives this request its own suffixed pair, so the answer shows up here
+        // only and not in the terminal chat.
+        const streamId = `logs-${Date.now().toString(36)}`;
+
         try {
-            unlistenChunk = await listen("ai-stream-chunk", (event) => {
+            unlistenChunk = await listen(`ai-response-chunk:${streamId}`, (event) => {
                 setAiAnalysis(prev => ({ ...prev, text: prev.text + event.payload, loading: false }));
             });
 
-            unlistenDone = await listen("ai-response-done", () => {
+            unlistenDone = await listen(`ai-response-done:${streamId}`, () => {
                 setAiAnalysis(prev => ({ ...prev, loading: false }));
                 if (unlistenChunk) unlistenChunk();
                 if (unlistenDone) unlistenDone();
             });
 
-            await invoke("stream_ai_chat", { messages });
+            await invoke("stream_ai_chat", { messages, streamId });
         } catch (err) {
             setAiAnalysis({ text: '', loading: false, error: err.message || String(err) });
             if (unlistenChunk) unlistenChunk();

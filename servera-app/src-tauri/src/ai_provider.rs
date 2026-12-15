@@ -25,16 +25,47 @@ pub struct TestResult {
    PUBLIC DISPATCH FUNCTIONS
    ========================= */
 
+/// Where a streamed answer is published. The terminal chat listens on the bare
+/// `ai-response-chunk` / `ai-response-done` events; any other caller passes a
+/// `stream_id`, and its events carry that id as a suffix (`ai-response-chunk:<id>`)
+/// so one feature's answer never lands in another's view.
+pub struct StreamOut<'a> {
+    app: &'a AppHandle,
+    suffix: String,
+}
+
+impl<'a> StreamOut<'a> {
+    pub fn new(app: &'a AppHandle, stream_id: Option<&str>) -> Self {
+        // Tauri event names allow only alphanumerics and `-/:_`.
+        let suffix = stream_id
+            .map(|id| id.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect::<String>())
+            .filter(|id| !id.is_empty())
+            .map(|id| format!(":{id}"))
+            .unwrap_or_default();
+        Self { app, suffix }
+    }
+
+    fn chunk<S: Serialize + Clone>(&self, payload: S) {
+        let _ = self.app.emit(&format!("ai-response-chunk{}", self.suffix), payload);
+    }
+
+    fn done(&self) {
+        let _ = self.app.emit(&format!("ai-response-done{}", self.suffix), ());
+    }
+}
+
 pub async fn stream_chat(
     app: &AppHandle,
+    stream_id: Option<&str>,
     config: &AiConfig,
     messages: Vec<ProviderMessage>,
 ) -> Result<(), String> {
+    let out = StreamOut::new(app, stream_id);
     match config.provider {
-        AiProvider::Ollama  => ollama_stream(app, &config.ollama, &config.system_prompt, messages).await,
-        AiProvider::Openai  => openai_stream(app, &config.openai, &config.system_prompt, messages).await,
-        AiProvider::Gemini  => gemini_stream(app, &config.gemini, &config.system_prompt, messages).await,
-        AiProvider::Bedrock => bedrock_stream(app, &config.bedrock, &config.system_prompt, messages).await,
+        AiProvider::Ollama  => ollama_stream(&out, &config.ollama, &config.system_prompt, messages).await,
+        AiProvider::Openai  => openai_stream(&out, &config.openai, &config.system_prompt, messages).await,
+        AiProvider::Gemini  => gemini_stream(&out, &config.gemini, &config.system_prompt, messages).await,
+        AiProvider::Bedrock => bedrock_stream(&out, &config.bedrock, &config.system_prompt, messages).await,
     }
 }
 
@@ -86,7 +117,7 @@ fn build_messages_with_system(system_prompt: &str, messages: Vec<ProviderMessage
 }
 
 async fn ollama_stream(
-    app: &AppHandle,
+    out: &StreamOut<'_>,
     settings: &OllamaSettings,
     system_prompt: &str,
     messages: Vec<ProviderMessage>,
@@ -116,9 +147,9 @@ async fn ollama_stream(
                 if !line.trim().is_empty() {
                     if let Ok(response) = serde_json::from_str::<OllamaChatResponse>(line) {
                         if response.done {
-                            let _ = app.emit("ai-response-done", ());
+                            out.done();
                         } else {
-                            let _ = app.emit("ai-response-chunk", &response.message.content);
+                            out.chunk(&response.message.content);
                         }
                     }
                 }
@@ -192,7 +223,7 @@ async fn ollama_test(settings: &OllamaSettings) -> Result<TestResult, String> {
    ========================= */
 
 async fn openai_stream(
-    app: &AppHandle,
+    out: &StreamOut<'_>,
     settings: &OpenAiSettings,
     system_prompt: &str,
     messages: Vec<ProviderMessage>,
@@ -235,13 +266,13 @@ async fn openai_stream(
 
                 if line.is_empty() { continue; }
                 if line == "data: [DONE]" {
-                    let _ = app.emit("ai-response-done", ());
+                    out.done();
                     return Ok(());
                 }
                 if let Some(json_str) = line.strip_prefix("data: ") {
                     if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(json_str) {
                         if let Some(content) = parsed.pointer("/choices/0/delta/content").and_then(|c| c.as_str()) {
-                            let _ = app.emit("ai-response-chunk", content);
+                            out.chunk(content);
                         }
                     }
                 }
@@ -249,7 +280,7 @@ async fn openai_stream(
         }
     }
 
-    let _ = app.emit("ai-response-done", ());
+    out.done();
     Ok(())
 }
 
@@ -345,7 +376,7 @@ fn build_gemini_contents(messages: &[ProviderMessage]) -> Vec<serde_json::Value>
 }
 
 async fn gemini_stream(
-    app: &AppHandle,
+    out: &StreamOut<'_>,
     settings: &GeminiSettings,
     system_prompt: &str,
     messages: Vec<ProviderMessage>,
@@ -392,7 +423,7 @@ async fn gemini_stream(
                 if let Some(json_str) = line.strip_prefix("data: ") {
                     if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(json_str) {
                         if let Some(text_val) = parsed.pointer("/candidates/0/content/parts/0/text").and_then(|t| t.as_str()) {
-                            let _ = app.emit("ai-response-chunk", text_val);
+                            out.chunk(text_val);
                         }
                     }
                 }
@@ -400,7 +431,7 @@ async fn gemini_stream(
         }
     }
 
-    let _ = app.emit("ai-response-done", ());
+    out.done();
     Ok(())
 }
 
@@ -526,7 +557,7 @@ fn build_bedrock_messages(messages: &[ProviderMessage]) -> Vec<aws_sdk_bedrockru
 }
 
 async fn bedrock_stream(
-    app: &AppHandle,
+    out: &StreamOut<'_>,
     settings: &BedrockSettings,
     system_prompt: &str,
     messages: Vec<ProviderMessage>,
@@ -558,19 +589,19 @@ async fn bedrock_stream(
                     ConverseStreamOutput::ContentBlockDelta(delta) => {
                         if let Some(d) = delta.delta() {
                             if let aws_sdk_bedrockruntime::types::ContentBlockDelta::Text(text) = d {
-                                let _ = app.emit("ai-response-chunk", text);
+                                out.chunk(text);
                             }
                         }
                     }
                     ConverseStreamOutput::MessageStop(_) => {
-                        let _ = app.emit("ai-response-done", ());
+                        out.done();
                         break;
                     }
                     _ => {}
                 }
             }
             Ok(None) => {
-                let _ = app.emit("ai-response-done", ());
+                out.done();
                 break;
             }
             Err(e) => {
