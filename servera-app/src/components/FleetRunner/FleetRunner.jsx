@@ -28,6 +28,12 @@ export default function FleetRunner() {
 
     const runCommand = useCallback(async () => {
         if (!command.trim() || selected.size === 0) return;
+        // Fleet hosts run on their own connections, outside the sudo dialog the
+        // main session has, so a sudo command is confirmed here.
+        if (/\b(sudo|doas)\b/.test(command)
+            && !window.confirm(`Run with sudo on ${selected.size} server(s)?\n\n${command.trim()}`)) {
+            return;
+        }
         setRunning(true);
         setResults([]);
         try {

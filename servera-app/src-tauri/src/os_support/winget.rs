@@ -23,6 +23,14 @@ impl PackageManager for WingetManager {
         "winget upgrade --all --silent --accept-package-agreements --accept-source-agreements"
     }
 
+    fn needs_root(&self) -> bool {
+        false
+    }
+
+    fn install_cmd(&self, pkg: &str) -> String {
+        format!("winget install --silent --accept-package-agreements --accept-source-agreements {pkg}")
+    }
+
     fn parse_upgradable(&self, output: &str) -> Vec<PackageInfo> {
         // Winget output usually looks like:
         // Name            Id              Version Available Source

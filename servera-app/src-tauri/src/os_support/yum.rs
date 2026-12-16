@@ -14,7 +14,7 @@ impl PackageManager for YumManager {
     fn update_cmd(&self) -> &str {
         // dnf check-update returns 100 if updates are available, 0 if not, 1 on error
         // we use a wrapper to avoid failing the SSH command
-        "sudo dnf check-update > /dev/null 2>&1 || sudo yum check-update > /dev/null 2>&1 || true"
+        "dnf check-update > /dev/null 2>&1 || yum check-update > /dev/null 2>&1 || true"
     }
 
     fn list_upgradable_cmd(&self) -> &str {
@@ -22,7 +22,11 @@ impl PackageManager for YumManager {
     }
 
     fn upgrade_cmd(&self) -> &str {
-        "sudo dnf upgrade -y || sudo yum upgrade -y"
+        "dnf upgrade -y || yum upgrade -y"
+    }
+
+    fn install_cmd(&self, pkg: &str) -> String {
+        format!("dnf install -y {pkg} || yum install -y {pkg}")
     }
 
     fn parse_upgradable(&self, output: &str) -> Vec<PackageInfo> {

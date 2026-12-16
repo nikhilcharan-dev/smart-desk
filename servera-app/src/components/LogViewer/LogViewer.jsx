@@ -285,7 +285,7 @@ export default function LogViewer({ profileId, ip, user, port, password, private
                 ? `journalctl -n ${count} --no-pager`
                 : `tail -n ${count} ${path}`;
             const output = await invoke('exec_ssh_command', {
-                sessionId: MAIN_SESSION_ID,
+                sessionId: MAIN_SESSION_ID, readOnly: true,
                 command
             });
             const newLines = output.split('\n').filter(l => l.trim());

@@ -53,7 +53,7 @@ npm run format               # Biome auto-format
 **Frontend (React + Vite):**
 - Entry: `servera-app/src/main.jsx` → `App.jsx`
 - `App.jsx` has two states: unauthenticated (shows `ConnectionHub`/login) and connected (shows sidebar + active view)
-- 17 feature views selected via sidebar navigation, defined in `constants.js` (plus Settings).
+- 18 feature views selected via sidebar navigation, defined in `constants.js` (plus Settings).
   All of them stay mounted once opened and are hidden with `display: none`, so any
   `setInterval` in a view keeps running unless it is gated — see `hooks/usePolling.js`
 - Components in `servera-app/src/components/` — each is a self-contained feature panel (Dashboard, FileExplorer, SmartTerminal, ProcessManager, DockerManager, etc.)
@@ -72,7 +72,8 @@ npm run format               # Biome auto-format
 - `vault.rs` — Secrets Vault storage
 - `known_hosts.rs` — Host-key TOFU verification, prompted through the UI before any credential is sent
 - `wireguard/` — WireGuard gateway; `resolve_first_hop` rewrites the dial target for wg-mode profiles
-- `ssh_config/`, `vscode_remote.rs`, `os_support/` — `~/.ssh/config` import, VS Code Remote launch, per-OS metric/package commands
+- `sudo_gate.rs` — the confirm / sudo-password dialog every privileged change waits on. `exec_command_sudo` / `_auto` are confirmed by the user before running as root; anything that only reads must use the `_read` variant (from the UI: `readOnly: true` on `exec_ssh_command`/`_sudo`), or panels and pollers will raise dialogs
+- `ssh_config/`, `vscode_remote.rs`, `os_support/` — `~/.ssh/config` import, VS Code Remote launch, per-OS commands and parsers (metrics, package managers incl. apt/dnf/zypper/apk/pacman/brew/winget, `processes`, `ports`, `firewall` for ufw/firewalld, `services` for systemd/launchd/Windows services, `docker` for stats, inspect and Compose stacks)
 - Credentials stored via OS keyring (`keyring` crate)
 
 **Connections are per session id, not global.** `AppState.conns` maps a session id to one
@@ -108,7 +109,7 @@ connection, so nothing queues behind a lock. Things that follow from that and ar
 - **Bundle targets**: Windows (NSIS), Linux (DEB + AppImage). macOS builds configured but no DMG target in current config.
 - **App identifier**: `com.servera.smartdesk`
 - **Tests**: the Rust backend has `#[cfg(test)]` unit tests — run them with `cargo test`
-  from `servera-app/src-tauri` (52 as of Dec 2026, in `known_hosts`, `os_support`, `russh_client`,
+  from `servera-app/src-tauri` (98 as of Dec 2026, in `known_hosts`, `os_support`, `russh_client`,
   `russh_tunnel`, `ssh_client` and `wireguard`). `cargo test --lib` fails: the crate is a
   binary, so the tests live in the `--bin servera` target. One more test, `live_rig`, is
   `#[ignore]`d: it needs three disposable Docker SSH containers (setup in the headers of

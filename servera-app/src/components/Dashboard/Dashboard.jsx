@@ -108,7 +108,7 @@ export default function Dashboard({ user, ip, profileName, active = true }) {
                     if (hostProbeRef.current.thermal !== "unavailable") {
                         try {
                             const fallback = await invoke("exec_ssh_command", {
-                                sessionId: MAIN_SESSION_ID,
+                                sessionId: MAIN_SESSION_ID, readOnly: true,
                                 command: "cat /sys/devices/virtual/thermal/thermal_zone*/temp 2>/dev/null || cat /sys/class/hwmon/*/temp*_input 2>/dev/null | head -1 || echo ''"
                             });
                             const v = fallback.trim();
@@ -130,7 +130,7 @@ export default function Dashboard({ user, ip, profileName, active = true }) {
                         hostProbeRef.current.virtChecked = true;
                         try {
                             const virtCheck = await invoke("exec_ssh_command", {
-                                sessionId: MAIN_SESSION_ID,
+                                sessionId: MAIN_SESSION_ID, readOnly: true,
                                 command: "systemd-detect-virt 2>/dev/null || ([ -f /proc/cpuinfo ] && grep -qE 'hypervisor|QEMU|KVM|Xen|VMware|VirtualBox' /proc/cpuinfo && echo 'vm' || echo 'none')"
                             });
                             const vt = virtCheck.trim().toLowerCase();

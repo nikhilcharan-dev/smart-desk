@@ -6,25 +6,6 @@ import { usePolling } from '../../hooks/usePolling';
 import { Cpu, RefreshCw, Search, X, Skull, ArrowUpDown, Pause, Play } from 'lucide-react';
 import './ProcessManager.css';
 
-function parseProcesses(raw) {
-    const lines = raw.split('\n').filter(l => l.trim());
-    if (lines.length < 2) return [];
-
-    return lines.slice(1).map(line => {
-        const parts = line.trim().split(/\s+/);
-        if (parts.length < 11) return null;
-        const [user, pid, cpu, mem, vsz, rss, tty, stat, start, time, ...cmdParts] = parts;
-        return {
-            user,
-            pid: parseInt(pid, 10),
-            cpu: parseFloat(cpu),
-            mem: parseFloat(mem),
-            vsz, rss, tty, stat, start, time,
-            command: cmdParts.join(' ')
-        };
-    }).filter(Boolean);
-}
-
 export default function ProcessManager({ active = true }) {
     const [processes, setProcesses] = useState([]);
     const [loading, setLoading] = useState(false);
@@ -38,11 +19,8 @@ export default function ProcessManager({ active = true }) {
         setLoading(true);
         setError(null);
         try {
-            const output = await invoke('exec_ssh_command', {
-                sessionId: MAIN_SESSION_ID,
-                command: 'ps aux --sort=-%cpu'
-            });
-            setProcesses(parseProcesses(output));
+            // Parsed per remote OS in the backend (os_support::processes).
+            setProcesses(await invoke('list_processes', { sessionId: MAIN_SESSION_ID }));
         } catch (err) {
             setError(formatRemoteError(err, "Listing processes"));
         } finally {
@@ -60,10 +38,7 @@ export default function ProcessManager({ active = true }) {
 
     const killProcess = async (pid) => {
         try {
-            await invoke('exec_ssh_command', {
-                sessionId: MAIN_SESSION_ID,
-                command: `kill -9 ${pid}`
-            });
+            await invoke('kill_process', { sessionId: MAIN_SESSION_ID, pid });
             setTimeout(loadProcesses, 500);
         } catch (err) {
             // The backend escalates a denied kill on its own, so an error here
@@ -86,7 +61,7 @@ export default function ProcessManager({ active = true }) {
             if (!search) return true;
             const q = search.toLowerCase();
             return p.command.toLowerCase().includes(q) ||
-                p.user.toLowerCase().includes(q) ||
+                (p.user || '').toLowerCase().includes(q) ||
                 p.pid.toString().includes(q);
         })
         .sort((a, b) => {
@@ -94,7 +69,7 @@ export default function ProcessManager({ active = true }) {
             if (sortKey === 'cpu') result = a.cpu - b.cpu;
             else if (sortKey === 'mem') result = a.mem - b.mem;
             else if (sortKey === 'pid') result = a.pid - b.pid;
-            else if (sortKey === 'user') result = a.user.localeCompare(b.user);
+            else if (sortKey === 'user') result = (a.user || '').localeCompare(b.user || '');
             else if (sortKey === 'command') result = a.command.localeCompare(b.command);
             return sortDir === 'desc' ? -result : result;
         });
@@ -152,7 +127,7 @@ export default function ProcessManager({ active = true }) {
                         {sorted.map(p => (
                             <tr key={p.pid} className={p.cpu > 50 ? 'high-cpu' : ''}>
                                 <td className="mono">{p.pid}</td>
-                                <td>{p.user}</td>
+                                <td>{p.user || '-'}</td>
                                 <td>
                                     <span className={`cpu-badge ${p.cpu > 80 ? 'critical' : p.cpu > 50 ? 'warn' : 'ok'}`}>
                                         {p.cpu.toFixed(1)}%

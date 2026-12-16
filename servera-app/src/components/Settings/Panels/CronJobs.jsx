@@ -27,7 +27,7 @@ export default function CronJobs() {
         try {
             // crontab -l exits with 1 if no crontab for user, we handle that gracefully by ORing with echo ""
             const rawCron = await invoke("exec_ssh_command", {
-                sessionId: MAIN_SESSION_ID,
+                sessionId: MAIN_SESSION_ID, readOnly: true,
                 command: "crontab -l 2>/dev/null || echo ''"
             });
 

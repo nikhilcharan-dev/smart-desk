@@ -41,11 +41,14 @@ export function isSudoCredentialError(err) {
 export function formatRemoteError(err, action = "The operation") {
     const raw = asText(err);
 
+    if (raw.includes("SUDO_CANCELLED")) {
+        return `${action} was cancelled. Nothing was run as root.`;
+    }
     if (raw.includes("SUDO_PASSWORD_REQUIRED")) {
-        return `${action} needs root, and this server requires a password for sudo. Add a sudo password to this profile (Edit profile → Sudo password) and reconnect.`;
+        return `${action} needs root, and this server requires a password for sudo. Try again and enter it when asked.`;
     }
     if (raw.includes("SUDO_PASSWORD_INCORRECT")) {
-        return `${action} needs root, but the stored sudo password was rejected. Update it in this profile's settings (Edit profile → Sudo password).`;
+        return `${action} needs root, but the sudo password was rejected. Try again to re-enter it.`;
     }
     if (isPermissionError(raw)) {
         return `${action} failed: permission denied, and sudo could not complete it either. Check that this account is allowed to use sudo for this path.`;

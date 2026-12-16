@@ -13,7 +13,7 @@ impl PackageManager for PacmanManager {
 
     fn update_cmd(&self) -> &str {
         // sync databases without upgrading
-        "sudo pacman -Sy"
+        "pacman -Sy"
     }
 
     fn list_upgradable_cmd(&self) -> &str {
@@ -22,7 +22,11 @@ impl PackageManager for PacmanManager {
     }
 
     fn upgrade_cmd(&self) -> &str {
-        "sudo pacman -Syu --noconfirm"
+        "pacman -Syu --noconfirm"
+    }
+
+    fn install_cmd(&self, pkg: &str) -> String {
+        format!("pacman -S --noconfirm {pkg}")
     }
 
     fn parse_upgradable(&self, output: &str) -> Vec<PackageInfo> {

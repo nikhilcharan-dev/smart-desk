@@ -20,14 +20,14 @@ export default function PlaybookRunner() {
         try {
             // Detect Ansible
             const ansibleOut = await invoke("exec_ssh_command", {
-                sessionId: MAIN_SESSION_ID,
+                sessionId: MAIN_SESSION_ID, readOnly: true,
                 command: "ansible --version 2>/dev/null | head -1 || echo '__absent__'"
             });
             setAnsibleVersion(ansibleOut.includes('__absent__') ? null : ansibleOut.trim());
 
             // Detect Terraform
             const tfOut = await invoke("exec_ssh_command", {
-                sessionId: MAIN_SESSION_ID,
+                sessionId: MAIN_SESSION_ID, readOnly: true,
                 command: "terraform version 2>/dev/null | head -1 || echo '__absent__'"
             });
             setTerraformVersion(tfOut.includes('__absent__') ? null : tfOut.trim());
@@ -35,7 +35,7 @@ export default function PlaybookRunner() {
             // Find playbooks (*.yml in common locations)
             if (!ansibleOut.includes('__absent__')) {
                 const pbOut = await invoke("exec_ssh_command", {
-                    sessionId: MAIN_SESSION_ID,
+                    sessionId: MAIN_SESSION_ID, readOnly: true,
                     command: "find /home /root /opt /etc/ansible -maxdepth 4 -name '*.yml' -path '*/playbook*' -o -name 'site.yml' -o -name 'main.yml' -path '*/ansible/*' 2>/dev/null | head -30"
                 });
                 const found = pbOut.split('\n').filter(l => l.trim()).map(path => {
@@ -48,7 +48,7 @@ export default function PlaybookRunner() {
             // Find Terraform directories
             if (!tfOut.includes('__absent__')) {
                 const tfDirOut = await invoke("exec_ssh_command", {
-                    sessionId: MAIN_SESSION_ID,
+                    sessionId: MAIN_SESSION_ID, readOnly: true,
                     command: "find /home /root /opt -maxdepth 4 -name '*.tf' 2>/dev/null | sed 's|/[^/]*$||' | sort -u | head -20"
                 });
                 const dirs = tfDirOut.split('\n').filter(l => l.trim()).map(dir => ({

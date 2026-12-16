@@ -24,6 +24,15 @@ pub trait PackageManager: Send + Sync {
     /// Command to perform the upgrade
     fn upgrade_cmd(&self) -> &str;
     
+    /// Whether refreshing, upgrading and installing need root. Homebrew and
+    /// winget run as the user (brew refuses to run as root).
+    fn needs_root(&self) -> bool {
+        true
+    }
+
+    /// Command to install one package. `pkg` must be a fixed, trusted name.
+    fn install_cmd(&self, pkg: &str) -> String;
+
     /// Parse the output of list_upgradable_cmd into structured data
     fn parse_upgradable(&self, output: &str) -> Vec<PackageInfo>;
 }
