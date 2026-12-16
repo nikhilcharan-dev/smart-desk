@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { PackageOpen, DownloadCloud, CheckCircle2, AlertCircle, RefreshCw, TerminalSquare, X } from "lucide-react";
+import { PackageOpen, DownloadCloud, CheckCircle2, RefreshCw, TerminalSquare, X } from "lucide-react";
 import { MAIN_SESSION_ID } from "../../utils/terminal";
 import { formatRemoteError } from "../../utils/errors";
+import UpdateError from "./UpdateError";
 import "./PackageManager.css";
 
 export default function PackageManager() {
@@ -104,12 +105,7 @@ export default function PackageManager() {
                 </button>
             </div>
 
-            {error && (
-                <div className="pm-alert error">
-                    <AlertCircle size={16} />
-                    <span>{error}</span>
-                </div>
-            )}
+            {error && <UpdateError message={error} />}
 
             {!error && (
                 <div className="pm-hero-card" data-has-updates={packages.length > 0}>
