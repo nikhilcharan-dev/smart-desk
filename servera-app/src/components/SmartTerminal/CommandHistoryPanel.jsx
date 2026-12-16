@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
     Terminal, Clock, RefreshCw, Trash2, X, Search, Copy, Check, Play,
@@ -140,7 +140,7 @@ export default function CommandHistoryPanel({
             persistHistory([]);
             try {
                 localStorage.removeItem(storageKey);
-            } catch (e) { /* ignore */ }
+            } catch { /* ignore */ }
         }
     };
 
