@@ -3,7 +3,7 @@ import { RotateCw, Cpu, Server, Thermometer, HardDrive, Activity, ArrowDown, Arr
 import { invoke } from "@tauri-apps/api/core";
 import { MAIN_SESSION_ID } from "../../utils/terminal";
 import { usePolling } from "../../hooks/usePolling";
-import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
+import AreaChart from "./AreaChart";
 import "./Dashboard.css";
 
 /* ─── Gauge Ring ─── */
@@ -287,18 +287,7 @@ export default function Dashboard({ user, ip, profileName, active = true }) {
                             <span className="db-card-badge" style={{ background: 'rgba(79,143,255,0.08)', color: '#4f8fff' }}>Live</span>
                         </div>
                         <div className="db-chart-wrap">
-                            {initialLoad ? <div className="skeleton" style={{ width: '100%', height: '100%', borderRadius: 8 }} /> : (
-                                <ResponsiveContainer width="100%" height="100%">
-                                    <AreaChart data={history} margin={{ top: 10, right: 10, left: -25, bottom: 0 }}>
-                                        <defs><linearGradient id="gCpu" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#4f8fff" stopOpacity={0.25} /><stop offset="95%" stopColor="#4f8fff" stopOpacity={0} /></linearGradient></defs>
-                                        <CartesianGrid strokeDasharray="3 3" stroke="#1a1f2e" vertical={false} />
-                                        <XAxis dataKey="time" stroke="#505872" fontSize={10} tickMargin={8} minTickGap={30} />
-                                        <YAxis stroke="#505872" fontSize={10} domain={[0, 100]} />
-                                        <Tooltip contentStyle={{ background: '#0c0f16', border: '1px solid #1a1f2e', borderRadius: '8px', fontSize: 12 }} itemStyle={{ color: '#4f8fff' }} />
-                                        <Area type="monotone" dataKey="cpu" name="CPU %" stroke="#4f8fff" strokeWidth={2} fillOpacity={1} fill="url(#gCpu)" animationDuration={300} />
-                                    </AreaChart>
-                                </ResponsiveContainer>
-                            )}
+                            {initialLoad ? <div className="skeleton" style={{ width: '100%', height: '100%', borderRadius: 8 }} /> : <AreaChart data={history} dataKey="cpu" name="CPU %" color="#4f8fff" />}
                         </div>
                     </div>
 
@@ -311,18 +300,7 @@ export default function Dashboard({ user, ip, profileName, active = true }) {
                             <span className="db-card-badge" style={{ background: 'rgba(34,197,94,0.08)', color: '#22c55e' }}>{liveStats.memUsedStr} / {liveStats.memTotalStr}</span>
                         </div>
                         <div className="db-chart-wrap">
-                            {initialLoad ? <div className="skeleton" style={{ width: '100%', height: '100%', borderRadius: 8 }} /> : (
-                                <ResponsiveContainer width="100%" height="100%">
-                                    <AreaChart data={history} margin={{ top: 10, right: 10, left: -25, bottom: 0 }}>
-                                        <defs><linearGradient id="gRam" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#22c55e" stopOpacity={0.25} /><stop offset="95%" stopColor="#22c55e" stopOpacity={0} /></linearGradient></defs>
-                                        <CartesianGrid strokeDasharray="3 3" stroke="#1a1f2e" vertical={false} />
-                                        <XAxis dataKey="time" stroke="#505872" fontSize={10} tickMargin={8} minTickGap={30} />
-                                        <YAxis stroke="#505872" fontSize={10} domain={[0, 100]} />
-                                        <Tooltip contentStyle={{ background: '#0c0f16', border: '1px solid #1a1f2e', borderRadius: '8px', fontSize: 12 }} itemStyle={{ color: '#22c55e' }} />
-                                        <Area type="monotone" dataKey="ram" name="RAM %" stroke="#22c55e" strokeWidth={2} fillOpacity={1} fill="url(#gRam)" animationDuration={300} />
-                                    </AreaChart>
-                                </ResponsiveContainer>
-                            )}
+                            {initialLoad ? <div className="skeleton" style={{ width: '100%', height: '100%', borderRadius: 8 }} /> : <AreaChart data={history} dataKey="ram" name="RAM %" color="#22c55e" />}
                         </div>
                     </div>
                 </div>

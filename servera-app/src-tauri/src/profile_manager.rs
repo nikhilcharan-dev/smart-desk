@@ -105,5 +105,5 @@ pub fn get_password(service: &str, user: &str) -> Result<String, String> {
 
 pub fn delete_password(service: &str, user: &str) -> Result<(), String> {
     let entry = keyring::Entry::new(service, user).map_err(|e| e.to_string())?;
-    entry.delete_password().map_err(|e| e.to_string())
+    entry.delete_credential().map_err(|e| e.to_string())
 }
