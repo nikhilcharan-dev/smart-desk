@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FileSearch, CheckCircle, AlertTriangle, Shield, Key, ChevronRight, ChevronLeft, Download, FolderOpen, Waypoints } from "lucide-react";
@@ -13,6 +13,50 @@ export default function ImportWizard({ onComplete, onCancel, mode = "import", in
     const [error, setError] = useState(null);
     const [result, setResult] = useState(null);
 
+    const detectConfig = useCallback(async () => {
+        setLoading(true);
+        try {
+            const res = await invoke("detect_ssh_config_path");
+            setDetection(res);
+        } catch (err) {
+            setError("Failed to detect SSH config: " + err);
+        } finally {
+            setLoading(false);
+        }
+    }, []);
+
+    // Parses the file at `targetPath`. It takes the path rather than reading
+    // `detection`, so the effect below can depend on it without re-running
+    // every time it sets `detection` itself.
+    const parseFile = useCallback(async (targetPath) => {
+        if (!targetPath) return;
+
+        setLoading(true);
+        setError(null);
+        try {
+            const res = await invoke("parse_ssh_config", { path: targetPath });
+            // Add unique ID for internal selection
+            const entriesWithIds = res.map((e, idx) => ({ ...e, _id: idx }));
+            setEntries(entriesWithIds);
+
+            // Auto-select entries that have tunnel rules if in gateway mode
+            if (mode === "gateway") {
+                const tunnelEntries = entriesWithIds.filter(e =>
+                    e.is_wireguard || (e.local_forwards?.length > 0 || e.remote_forwards?.length > 0)
+                ).map(e => e._id);
+                setSelectedIds(new Set(tunnelEntries));
+            } else {
+                setSelectedIds(new Set(entriesWithIds.filter(e => !e.is_wildcard).map(e => e._id)));
+            }
+
+            setStep(2);
+        } catch (err) {
+            setError("Failed to parse config: " + err);
+        } finally {
+            setLoading(false);
+        }
+    }, [mode]);
+
     useEffect(() => {
         if (step === 1) {
             if (initialPath) {
@@ -23,24 +67,12 @@ export default function ImportWizard({ onComplete, onCancel, mode = "import", in
                 };
                 setDetection(det);
                 // Auto-trigger parse for manually selected files
-                handleParse(det.path);
+                parseFile(det.path);
             } else {
                 detectConfig();
             }
         }
-    }, [step, initialPath]);
-
-    const detectConfig = async () => {
-        setLoading(true);
-        try {
-            const res = await invoke("detect_ssh_config_path");
-            setDetection(res);
-        } catch (err) {
-            setError("Failed to detect SSH config: " + err);
-        } finally {
-            setLoading(false);
-        }
-    };
+    }, [step, initialPath, parseFile, detectConfig]);
 
     const handleBrowse = async () => {
         try {
@@ -61,35 +93,10 @@ export default function ImportWizard({ onComplete, onCancel, mode = "import", in
         }
     };
 
-    const handleParse = async (overridePath = null) => {
-        const targetPath = overridePath || detection?.path;
-        if (!targetPath) return;
-
-        setLoading(true);
-        setError(null);
-        try {
-            const res = await invoke("parse_ssh_config", { path: targetPath });
-            // Add unique ID for internal selection
-            const entriesWithIds = res.map((e, idx) => ({ ...e, _id: idx }));
-            setEntries(entriesWithIds);
-            
-            // Auto-select entries that have tunnel rules if in gateway mode
-            if (mode === "gateway") {
-                const tunnelEntries = entriesWithIds.filter(e => 
-                    e.is_wireguard || (e.local_forwards?.length > 0 || e.remote_forwards?.length > 0)
-                ).map(e => e._id);
-                setSelectedIds(new Set(tunnelEntries));
-            } else {
-                setSelectedIds(new Set(entriesWithIds.filter(e => !e.is_wildcard).map(e => e._id)));
-            }
-            
-            setStep(2);
-        } catch (err) {
-            setError("Failed to parse config: " + err);
-        } finally {
-            setLoading(false);
-        }
-    };
+    // The Scan button. Takes no arguments: as an onClick handler it used to
+    // receive the click event as its path override, and sent that instead of
+    // the detected path.
+    const handleParse = () => parseFile(detection?.path);
 
     const handleAction = async () => {
         setLoading(true);

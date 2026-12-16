@@ -842,7 +842,7 @@ export default function SmartTerminal({
                 }
             }, 300);
         }
-    }, [pollExitCode, sendToAI, getTerminalContext]);
+    }, [pollExitCode, sendToAI, getTerminalContext, recordExecutedCommand]);
 
     // The chain is driven through a ref so each step runs the current
     // executeCommandAt rather than the one captured when Approve All was

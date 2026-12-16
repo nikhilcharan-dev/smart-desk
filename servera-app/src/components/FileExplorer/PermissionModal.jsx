@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Shield, User, FileText, AlertTriangle, CheckCircle } from "lucide-react";
 import Modal from "../Common/Modal";
@@ -10,13 +10,7 @@ export default function PermissionModal({ isOpen, file, sessionId, onClose }) {
     const [error, setError] = useState(null);
     const [actionStatus, setActionStatus] = useState(null);
 
-    useEffect(() => {
-        if (isOpen) {
-            loadPermissions();
-        }
-    }, [isOpen, file]);
-
-    const loadPermissions = async () => {
+    const loadPermissions = useCallback(async () => {
         if (!sessionId) {
             setError("No active session ID provided.");
             setLoading(false);
@@ -39,7 +33,13 @@ export default function PermissionModal({ isOpen, file, sessionId, onClose }) {
         } finally {
             setLoading(false);
         }
-    };
+    }, [sessionId, file]);
+
+    useEffect(() => {
+        if (isOpen) {
+            loadPermissions();
+        }
+    }, [isOpen, loadPermissions]);
 
     const handleUpgrade = async (action) => {
         setActionStatus("Processing...");
