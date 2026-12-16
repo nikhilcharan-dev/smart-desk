@@ -22,7 +22,7 @@ use std::sync::Mutex;
 use std::collections::{HashMap, HashSet};
 use tauri::{AppHandle, State, Manager};
 use serde::{Deserialize, Serialize};
-use sysinfo::{System, Disks};
+use sysinfo::{CpuRefreshKind, Disks, MemoryRefreshKind, RefreshKind, System};
 
 /* =========================
    STATE
@@ -69,7 +69,13 @@ impl AppState {
             log_streams: Mutex::new(HashMap::new()),
             russh_tunnels: Mutex::new(HashMap::new()),
             wireguard: Mutex::new(None),
-            system: Mutex::new(System::new_all()),
+            // CPU and memory only: that is all `get_local_stats` reads, and
+            // `new_all` scans every process before the window can open.
+            system: Mutex::new(System::new_with_specifics(
+                RefreshKind::nothing()
+                    .with_cpu(CpuRefreshKind::everything())
+                    .with_memory(MemoryRefreshKind::everything()),
+            )),
         }
     }
 

@@ -520,7 +520,9 @@ async fn gemini_test(settings: &GeminiSettings) -> Result<TestResult, String> {
    AMAZON BEDROCK
    ========================= */
 
-async fn build_bedrock_client(settings: &BedrockSettings) -> aws_sdk_bedrockruntime::Client {
+/// Built from the saved static keys alone: nothing is read from `AWS_*`
+/// environment variables or `~/.aws`.
+fn bedrock_config(settings: &BedrockSettings) -> aws_sdk_bedrockruntime::config::Builder {
     let creds = aws_credential_types::Credentials::new(
         &settings.access_key_id,
         &settings.secret_access_key,
@@ -529,13 +531,14 @@ async fn build_bedrock_client(settings: &BedrockSettings) -> aws_sdk_bedrockrunt
         "servera",
     );
 
-    let config = aws_config::defaults(aws_config::BehaviorVersion::latest())
-        .region(aws_types::region::Region::new(settings.region.clone()))
+    aws_sdk_bedrockruntime::Config::builder()
+        .behavior_version(aws_sdk_bedrockruntime::config::BehaviorVersion::latest())
+        .region(aws_sdk_bedrockruntime::config::Region::new(settings.region.clone()))
         .credentials_provider(creds)
-        .load()
-        .await;
+}
 
-    aws_sdk_bedrockruntime::Client::new(&config)
+fn build_bedrock_client(settings: &BedrockSettings) -> aws_sdk_bedrockruntime::Client {
+    aws_sdk_bedrockruntime::Client::from_conf(bedrock_config(settings).build())
 }
 
 fn build_bedrock_messages(messages: &[ProviderMessage]) -> Vec<aws_sdk_bedrockruntime::types::Message> {
@@ -562,7 +565,7 @@ async fn bedrock_stream(
     system_prompt: &str,
     messages: Vec<ProviderMessage>,
 ) -> Result<(), String> {
-    let client = build_bedrock_client(settings).await;
+    let client = build_bedrock_client(settings);
     let sdk_messages = build_bedrock_messages(&messages);
 
     let mut request = client.converse_stream()
@@ -618,7 +621,7 @@ async fn bedrock_query(
     system_prompt: &str,
     messages: Vec<ProviderMessage>,
 ) -> Result<String, String> {
-    let client = build_bedrock_client(settings).await;
+    let client = build_bedrock_client(settings);
     let sdk_messages = build_bedrock_messages(&messages);
 
     let mut request = client.converse()
@@ -655,7 +658,7 @@ async fn bedrock_query(
 }
 
 async fn bedrock_test(settings: &BedrockSettings) -> Result<TestResult, String> {
-    let client = build_bedrock_client(settings).await;
+    let client = build_bedrock_client(settings);
 
     // Test by sending a minimal converse request
     let test_msg = aws_sdk_bedrockruntime::types::Message::builder()
@@ -676,4 +679,61 @@ async fn bedrock_test(settings: &BedrockSettings) -> Result<TestResult, String> 
         message: format!("Connected to Bedrock! Model: {}", settings.model_id),
         models: vec![settings.model_id.clone()],
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+
+    /// The client is assembled by hand (no `aws-config`), so prove it still
+    /// signs with the saved keys and region and can carry a request end to end.
+    /// Talks to a stub on loopback with made-up keys.
+    #[tokio::test]
+    async fn bedrock_client_signs_and_completes_a_request() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let stub = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(sock.try_clone().unwrap());
+            let (mut head, mut len) = (String::new(), 0usize);
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line.trim().is_empty() {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    len = v.trim().parse().unwrap();
+                }
+                head.push_str(&line);
+            }
+            reader.read_exact(&mut vec![0; len]).unwrap();
+            let body = r#"{"output":{"message":{"role":"assistant","content":[{"text":"pong"}]}},"stopReason":"end_turn","usage":{"inputTokens":1,"outputTokens":1,"totalTokens":2},"metrics":{"latencyMs":1}}"#;
+            write!(sock, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+            head
+        });
+
+        let settings = BedrockSettings {
+            region: "eu-west-1".into(),
+            access_key_id: "AKIDTEST".into(),
+            secret_access_key: "not-a-real-secret".into(),
+            model_id: "test.model".into(),
+        };
+        let client = aws_sdk_bedrockruntime::Client::from_conf(
+            bedrock_config(&settings).endpoint_url(url).build(),
+        );
+        let reply = client
+            .converse()
+            .model_id(&settings.model_id)
+            .send()
+            .await
+            .expect("stubbed converse call");
+
+        assert!(reply.output().is_some());
+        let head = stub.join().unwrap();
+        assert!(head.starts_with("POST /model/test.model/converse"), "{head}");
+        assert!(head.contains("Credential=AKIDTEST/"), "{head}");
+        assert!(head.contains("/eu-west-1/bedrock/aws4_request"), "{head}");
+    }
 }

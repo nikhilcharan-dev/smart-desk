@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
-use zip::write::FileOptions;
+use zip::write::SimpleFileOptions;
 
 /// Bounds on what `extract_zip` will write. The sizes in a zip's headers are
 /// only claims, so the byte limits are enforced against what is actually
@@ -105,7 +105,7 @@ fn create_zip_inner(src: &str, dest: &str) -> Result<(), String> {
     let path = Path::new(src);
     let file = File::create(dest).map_err(|e| e.to_string())?;
     let mut zip = zip::ZipWriter::new(file);
-    let options = FileOptions::default()
+    let options = SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated)
         .large_file(true);
 
@@ -164,7 +164,8 @@ fn extract_zip_with(src: &str, dest: &str, limits: ExtractLimits) -> Result<(), 
             None => continue,
         };
 
-        if file.name().ends_with('/') {
+        let name = file.name().map_err(|e| e.to_string())?.into_owned();
+        if name.ends_with('/') {
             std::fs::create_dir_all(&outpath).map_err(|e| e.to_string())?;
         } else {
             if let Some(p) = outpath.parent() {
@@ -172,7 +173,6 @@ fn extract_zip_with(src: &str, dest: &str, limits: ExtractLimits) -> Result<(), 
                     std::fs::create_dir_all(&p).map_err(|e| e.to_string())?;
                 }
             }
-            let name = file.name().to_string();
             let compressed = file.compressed_size().max(1);
             // Never inflate more than the smaller of the per-entry cap and
             // what is left of the archive-wide budget; one byte past it is
@@ -265,6 +265,26 @@ mod tests {
         extract_zip(&zip, out.to_str().unwrap()).unwrap();
         assert_eq!(std::fs::read(out.join("a.txt")).unwrap(), b"hello");
         assert_eq!(std::fs::read(out.join("b.txt")).unwrap().len(), 5000);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn extract_keeps_hostile_entry_names_inside_the_destination() {
+        let dir = scratch("zip-slip");
+        let path = dir.join("evil.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+        for name in ["../escaped.txt", "a/../../escaped2.txt", "/rooted.txt"] {
+            zip.start_file(name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"x").unwrap();
+        }
+        zip.finish().unwrap();
+
+        let out = dir.join("out");
+        extract_zip(path.to_str().unwrap(), out.to_str().unwrap()).unwrap();
+        assert!(!dir.join("escaped.txt").exists(), "`..` escaped the destination");
+        assert!(!dir.join("escaped2.txt").exists(), "nested `..` escaped the destination");
+        // An absolute name is re-rooted under the destination.
+        assert!(out.join("rooted.txt").exists());
         std::fs::remove_dir_all(dir).ok();
     }
 
