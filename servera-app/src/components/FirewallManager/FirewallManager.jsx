@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Shield, ShieldAlert, ShieldCheck, Plus, Trash2, RefreshCw, AlertCircle, Info, Download } from "lucide-react";
 import { MAIN_SESSION_ID } from "../../utils/terminal";
@@ -34,14 +34,14 @@ export default function FirewallManager() {
 
     const label = BACKEND_LABEL[backend] || "Firewall";
 
-    const readStatus = async (b) => {
+    const readStatus = useCallback(async (b) => {
         const st = await call("firewall_status", { backend: b });
         setStatus(st.active ? "active" : "inactive");
         setZone(st.zone);
         setRules(st.rules);
-    };
+    }, []);
 
-    const fetchFirewall = async () => {
+    const fetchFirewall = useCallback(async () => {
         setLoading(true);
         setError(null);
         try {
@@ -62,11 +62,11 @@ export default function FirewallManager() {
         } finally {
             setLoading(false);
         }
-    };
+    }, [readStatus]);
 
     useEffect(() => {
         fetchFirewall();
-    }, []);
+    }, [fetchFirewall]);
 
     // Runs a mutation, then re-reads the status; the busy flag stays up for
     // the whole round trip so the buttons cannot be double-fired.
