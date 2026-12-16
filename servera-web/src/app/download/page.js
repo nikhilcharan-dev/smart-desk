@@ -360,11 +360,11 @@ export default function DownloadPage() {
               <p style={{ color: "var(--text-2)", marginBottom: "0.5rem", fontSize: "0.9rem" }}>Requires Windows 10 / 11 (x64)</p>
 
               <div className="mono" style={{ fontSize: "0.75rem", color: "var(--violet-2)", marginBottom: "2.5rem", padding: "0.5rem 0.85rem", background: "var(--violet-sub)", borderRadius: 8, display: "inline-block", alignSelf: "flex-start" }}>
-                v2.3.0
+                v2.3.1
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", marginBottom: "3rem" }}>
-                {["Native Windows desktop app", "AES-256 encrypted credential vault", "One-click installer (~8 MB)", "No account required"].map((t, i) => (
+                {["Native Windows desktop app", "AES-256 encrypted credential vault", "One-click installer (~9 MB)", "No account required"].map((t, i) => (
                   <div key={i} style={{ display: "flex", alignItems: "center", gap: "0.6rem", fontSize: "0.875rem", color: "var(--text-2)" }}>
                     <CheckCircle size={14} style={{ color: "var(--emerald)", flexShrink: 0 }} />
                     {t}
@@ -374,10 +374,10 @@ export default function DownloadPage() {
 
               <div style={{ background: "rgba(255,255,255,0.025)", borderRadius: 12, padding: "1rem 1.25rem", border: "1px solid var(--b0)", display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.75rem" }}>
                 <span style={{ fontSize: "0.82rem", color: "var(--text-3)" }}>
-                  Size: <b style={{ color: "var(--text-2)" }}>~8 MB</b>
+                  Size: <b style={{ color: "var(--text-2)" }}>~9 MB</b>
                 </span>
                 <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", color: "var(--cyan-2)", fontSize: "0.72rem", fontWeight: 700, letterSpacing: "0.08em" }}>
-                  <ShieldCheck size={14} /> SIGNED BUILD
+                  <ShieldCheck size={14} /> <a href="#code-signing" style={{ color: "inherit" }}>CODE SIGNING POLICY</a>
                 </div>
               </div>
 
@@ -436,7 +436,7 @@ export default function DownloadPage() {
                   Size: <b style={{ color: "var(--text-2)" }}>~95 MB</b>
                 </span>
                 <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", color: "var(--cyan-2)", fontSize: "0.72rem", fontWeight: 700, letterSpacing: "0.08em" }}>
-                  <ShieldCheck size={14} /> SIGNED BUILD
+                  <ShieldCheck size={14} /> <a href="#code-signing" style={{ color: "inherit" }}>CODE SIGNING POLICY</a>
                 </div>
               </div>
 
@@ -495,7 +495,7 @@ export default function DownloadPage() {
                   Size: <b style={{ color: "var(--text-2)" }}>~14 MB (.deb) · ~84 MB (.AppImage)</b>
                 </span>
                 <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", color: "var(--emerald)", fontSize: "0.72rem", fontWeight: 700, letterSpacing: "0.08em" }}>
-                  <ShieldCheck size={14} /> SIGNED BUILD
+                  <ShieldCheck size={14} /> <a href="#code-signing" style={{ color: "inherit" }}>CODE SIGNING POLICY</a>
                 </div>
               </div>
 
@@ -569,6 +569,20 @@ export default function DownloadPage() {
                 Not Available Yet
               </button>
             </div>
+          </div>
+
+          {/* ── Code signing policy ── */}
+          <div id="code-signing" className="glass" style={{ scrollMarginTop: 90, borderRadius: 24, padding: "2rem 3rem", marginBottom: "1.5rem", fontSize: "0.875rem", color: "var(--text-2)", lineHeight: 1.7 }}>
+            <h2 style={{ fontSize: "1.25rem", marginBottom: "0.75rem" }}>Code signing policy</h2>
+            <p>Windows releases are not yet signed. Signing through SignPath Foundation is being applied for. Once accepted:</p>
+            <p>
+              Free code signing provided by <a href="https://about.signpath.io" style={{ textDecoration: "underline" }}>SignPath.io</a>, certificate by <a href="https://signpath.org" style={{ textDecoration: "underline" }}>SignPath Foundation</a>
+            </p>
+            <p>
+              <a href="https://github.com/nikhilcharan-dev/smart-desk#code-signing-policy" style={{ textDecoration: "underline" }}>Team roles</a>
+              {" · "}
+              <a href="https://github.com/nikhilcharan-dev/smart-desk/blob/main/PRIVACY.md" style={{ textDecoration: "underline" }}>Privacy policy</a>
+            </p>
           </div>
 
           {/* ── Linux packages note ── */}
