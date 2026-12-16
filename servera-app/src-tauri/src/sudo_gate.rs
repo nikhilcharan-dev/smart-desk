@@ -9,12 +9,14 @@
 //! Reads (status, listings) are never confirmed - they run on panel open and on
 //! timers - but they do ask for the password when sudo needs one.
 
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::profile_manager;
+use crate::ssh_client::SUDO_PASSWORD_INCORRECT;
 
 /// Prefix of the error returned when the user declines (matched by the UI).
 pub const SUDO_CANCELLED: &str = "SUDO_CANCELLED";
@@ -51,14 +53,100 @@ pub struct SudoGate {
     profile_id: Option<String>,
     /// `user@host`, so the dialog says which server it is about.
     host: String,
-    password: PasswordSlot,
-    /// Several reads can need the password at once; only one may ask.
-    asking: tokio::sync::Mutex<()>,
-    declined_at: Mutex<Option<Instant>>,
+    password: SharedPassword,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// The session's password and the turn to ask for it. Several commands can need
+/// it at once: one asks, and keeps its turn until sudo has accepted what was
+/// typed, so the others find it in the slot instead of asking again.
+///
+/// `ask(confirm, needs_password, wrong_password)` raises the dialog (`None` =
+/// declined). `check(password)` tries it: `Ok(false)` = rejected, `Err` = sudo
+/// refused for another reason. Only an accepted password is ever stored.
+struct SharedPassword {
+    slot: PasswordSlot,
+    asking: tokio::sync::Mutex<()>,
+    declined_at: Mutex<Option<Instant>>,
+}
+
+impl SharedPassword {
+    fn new(slot: PasswordSlot) -> Self {
+        Self { slot, asking: tokio::sync::Mutex::new(()), declined_at: Mutex::new(None) }
+    }
+
+    /// Check what was typed, asking again while sudo rejects it.
+    async fn verify<A, AF, C, CF>(&self, mut answer: SudoAnswer, ask: &A, check: &C) -> Result<SudoAnswer, String>
+    where
+        A: Fn(bool, bool, bool) -> AF,
+        AF: Future<Output = Option<SudoAnswer>>,
+        C: Fn(String) -> CF,
+        CF: Future<Output = Result<bool, String>>,
+    {
+        let mut tries = 1;
+        loop {
+            let Some(pw) = answer.password.clone() else { return Ok(answer) };
+            if check(pw.clone()).await? {
+                *lock(&self.slot) = Some(pw);
+                return Ok(answer);
+            }
+            if tries == 3 {
+                return Err(SUDO_PASSWORD_INCORRECT.to_string());
+            }
+            tries += 1;
+            answer = ask(false, true, true).await.ok_or(SUDO_PASSWORD_INCORRECT)?;
+        }
+    }
+
+    /// `Ok(None)` = the change was declined.
+    async fn confirm<A, AF, C, CF>(&self, needs_password: bool, ask: A, check: C) -> Result<Option<SudoAnswer>, String>
+    where
+        A: Fn(bool, bool, bool) -> AF,
+        AF: Future<Output = Option<SudoAnswer>>,
+        C: Fn(String) -> CF,
+        CF: Future<Output = Result<bool, String>>,
+    {
+        let _turn = self.asking.lock().await;
+        // Another dialog may have supplied it while this one waited its turn.
+        let needs_password = needs_password && lock(&self.slot).is_none();
+        let Some(answer) = ask(true, needs_password, false).await else { return Ok(None) };
+        self.verify(answer, &ask, &check).await.map(Some)
+    }
+
+    /// `rejected` is a password sudo has just turned down: it is dropped from
+    /// the slot, unless someone else has already replaced it. `Ok(None)` =
+    /// declined.
+    async fn password<A, AF, C, CF>(&self, rejected: Option<&str>, is_read: bool, ask: A, check: C) -> Result<Option<SudoAnswer>, String>
+    where
+        A: Fn(bool, bool, bool) -> AF,
+        AF: Future<Output = Option<SudoAnswer>>,
+        C: Fn(String) -> CF,
+        CF: Future<Output = Result<bool, String>>,
+    {
+        let _turn = self.asking.lock().await;
+        {
+            let mut slot = lock(&self.slot);
+            if rejected.is_some() && slot.as_deref() == rejected {
+                *slot = None;
+            }
+            if let Some(pw) = slot.clone() {
+                return Ok(Some(SudoAnswer { approved: true, password: Some(pw), remember: false }));
+            }
+        }
+        if is_read && lock(&self.declined_at).is_some_and(|t| t.elapsed() < READ_PROMPT_COOLDOWN) {
+            return Ok(None);
+        }
+        let result = match ask(false, true, rejected.is_some()).await {
+            Some(answer) => self.verify(answer, &ask, &check).await.map(Some),
+            None => Ok(None),
+        };
+        let gave_up = matches!(&result, Ok(None)) || matches!(&result, Err(e) if e == SUDO_PASSWORD_INCORRECT);
+        *lock(&self.declined_at) = gave_up.then(Instant::now);
+        result
+    }
 }
 
 /// Does `command` call `sudo`/`doas` itself? With passwordless sudo such a
@@ -77,9 +165,7 @@ impl SudoGate {
             session_id,
             profile_id,
             host,
-            password,
-            asking: tokio::sync::Mutex::new(()),
-            declined_at: Mutex::new(None),
+            password: SharedPassword::new(password),
         }
     }
 
@@ -113,35 +199,42 @@ impl SudoGate {
 
     /// "Run this as root?" - asking for the password in the same dialog when
     /// sudo will want one. Declining is an error, so nothing runs.
-    pub async fn confirm(&self, label: Option<&str>, command: &str, needs_password: bool) -> Result<SudoAnswer, String> {
-        let _turn = self.asking.lock().await;
-        // Another dialog may have supplied it while this one waited its turn.
-        let needs_password = needs_password && lock(&self.password).is_none();
-        self.ask(label, command, true, needs_password, false)
-            .await
-            .ok_or_else(|| format!("{SUDO_CANCELLED}: the command was not run."))
+    pub async fn confirm<C, CF>(&self, label: Option<&str>, command: &str, needs_password: bool, check: C) -> Result<(), String>
+    where
+        C: Fn(String) -> CF,
+        CF: Future<Output = Result<bool, String>>,
+    {
+        let ask = |confirm, needs_password, wrong| {
+            self.ask(label.filter(|_| confirm), command, confirm, needs_password, wrong)
+        };
+        let answer = self
+            .password
+            .confirm(needs_password, ask, check)
+            .await?
+            .ok_or_else(|| format!("{SUDO_CANCELLED}: the command was not run."))?;
+        self.remember_if_asked(&answer);
+        Ok(())
     }
 
-    /// Just the password: for reads, and after a wrong one. `None` = declined.
-    pub async fn password(&self, command: &str, wrong: bool, is_read: bool) -> Option<SudoAnswer> {
-        let _turn = self.asking.lock().await;
-        if !wrong {
-            if let Some(pw) = lock(&self.password).clone() {
-                return Some(SudoAnswer { approved: true, password: Some(pw), remember: false });
-            }
-        }
-        if is_read && lock(&self.declined_at).is_some_and(|t| t.elapsed() < READ_PROMPT_COOLDOWN) {
-            return None;
-        }
-        let answer = self.ask(None, command, false, true, wrong).await;
-        *lock(&self.declined_at) = if answer.is_none() { Some(Instant::now()) } else { None };
-        answer
+    /// Just the password: for reads, and after `rejected` one. `None` =
+    /// declined.
+    pub async fn password<C, CF>(&self, command: &str, rejected: Option<&str>, is_read: bool, check: C) -> Result<Option<String>, String>
+    where
+        C: Fn(String) -> CF,
+        CF: Future<Output = Result<bool, String>>,
+    {
+        let ask = |confirm, needs_password, wrong| self.ask(None, command, confirm, needs_password, wrong);
+        let answer = self.password.password(rejected, is_read, ask, check).await?;
+        Ok(answer.and_then(|a| {
+            self.remember_if_asked(&a);
+            a.password
+        }))
     }
 
     /// Save a password that has just worked to the profile's keyring entry, the
     /// same one the profile form writes. Only when the user ticked "remember".
-    pub fn remember(&self, password: &str) {
-        if let Some(id) = &self.profile_id {
+    fn remember_if_asked(&self, answer: &SudoAnswer) {
+        if let (true, Some(id), Some(password)) = (answer.remember, &self.profile_id, &answer.password) {
             let _ = profile_manager::save_password("servera-sudo", &format!("profile:{id}"), password);
         }
     }
@@ -149,7 +242,91 @@ impl SudoGate {
 
 #[cfg(test)]
 mod tests {
-    use super::invokes_sudo;
+    use super::*;
+    use std::collections::VecDeque;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A dialog the user takes a while over, answering from `typed`, and a sudo
+    /// a round trip away that only accepts "right".
+    struct Rig {
+        shared: SharedPassword,
+        typed: Mutex<VecDeque<&'static str>>,
+        dialogs: AtomicUsize,
+    }
+
+    impl Rig {
+        fn new(saved: Option<&str>, typed: &[&'static str]) -> Self {
+            Self {
+                shared: SharedPassword::new(Arc::new(Mutex::new(saved.map(str::to_string)))),
+                typed: Mutex::new(typed.iter().copied().collect()),
+                dialogs: AtomicUsize::new(0),
+            }
+        }
+
+        async fn ask(&self) -> Option<SudoAnswer> {
+            self.dialogs.fetch_add(1, Ordering::SeqCst);
+            tokio::task::yield_now().await;
+            let password = lock(&self.typed).pop_front()?.to_string();
+            Some(SudoAnswer { approved: true, password: Some(password), remember: false })
+        }
+
+        async fn check(pw: String) -> Result<bool, String> {
+            tokio::task::yield_now().await;
+            Ok(pw == "right")
+        }
+
+        async fn read(&self, rejected: Option<&str>) -> Result<Option<String>, String> {
+            let answer = self.shared.password(rejected, true, |_, _, _| self.ask(), Self::check).await?;
+            Ok(answer.and_then(|a| a.password))
+        }
+
+        fn dialogs(&self) -> usize {
+            self.dialogs.load(Ordering::SeqCst)
+        }
+
+        fn stored(&self) -> Option<String> {
+            lock(&self.shared.slot).clone()
+        }
+    }
+
+    fn right() -> Result<Option<String>, String> {
+        Ok(Some("right".into()))
+    }
+
+    #[tokio::test]
+    async fn one_typed_password_serves_every_waiter() {
+        let rig = Rig::new(None, &["right"]);
+        assert_eq!(tokio::join!(rig.read(None), rig.read(None), rig.read(None)), (right(), right(), right()));
+        assert_eq!(rig.dialogs(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_password_from_the_confirm_dialog_serves_waiting_reads() {
+        let rig = Rig::new(None, &["right"]);
+        let change = rig.shared.confirm(true, |_, _, _| rig.ask(), Rig::check);
+        let (change, read) = tokio::join!(change, rig.read(None));
+        assert!(change.unwrap().is_some());
+        assert_eq!((read, rig.dialogs()), (right(), 1));
+    }
+
+    #[tokio::test]
+    async fn a_stale_saved_password_is_replaced_by_one_dialog() {
+        let rig = Rig::new(Some("stale"), &["right"]);
+        assert_eq!(tokio::join!(rig.read(Some("stale")), rig.read(Some("stale"))), (right(), right()));
+        assert_eq!(rig.dialogs(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_wrong_password_is_never_stored() {
+        let rig = Rig::new(None, &["no", "right"]);
+        assert_eq!((rig.read(None).await, rig.dialogs()), (right(), 2));
+
+        let rig = Rig::new(None, &["no", "nope", "never"]);
+        let (first, second) = tokio::join!(rig.read(None), rig.read(None));
+        assert_eq!(first, Err(SUDO_PASSWORD_INCORRECT.to_string()));
+        // Given up on: the reads behind it do not raise the dialog again.
+        assert_eq!((second, rig.dialogs(), rig.stored()), (Ok(None), 3, None));
+    }
 
     #[test]
     fn spots_sudo_typed_into_a_command() {

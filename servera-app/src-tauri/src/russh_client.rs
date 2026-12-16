@@ -17,7 +17,7 @@
 
 use crate::known_hosts;
 use crate::russh_tunnel::RemoteForwards;
-use crate::sudo_gate::{invokes_sudo, Intent, PasswordSlot, SudoAnswer, SudoGate};
+use crate::sudo_gate::{invokes_sudo, Intent, PasswordSlot, SudoGate};
 use crate::ssh_client::{
     classify_is_root, classify_os_from_uname, classify_os_from_ver, looks_like_permission_failure,
     shell_escape, CmdOutput, RemoteOs, SUDO_PASSWORD_INCORRECT, SUDO_PASSWORD_REQUIRED,
@@ -255,6 +255,12 @@ impl RusshPtySession {
 /// for whether, and when, the password can safely be sent.
 const SUDO_READY_MARKER: &str = "__SERVERA_SUDO_READY__";
 const SUDO_PROMPT_MARKER: &str = "__SERVERA_SUDO_PROMPT__";
+
+/// Did `sudo -S` turn the password down?
+fn rejected_password(out: &CmdOutput) -> bool {
+    let low = out.stderr.to_lowercase();
+    out.code != 0 && ["try again", "incorrect password", "sorry"].iter().any(|s| low.contains(s))
+}
 
 /// Read from `channel` until the remote side reports where sudo stands.
 /// `Ok(true)`: sudo is asking for the password. `Ok(false)`: it needs none.
@@ -973,10 +979,10 @@ impl RusshExecConn {
         if elevate && password.is_none() {
             if let Some(gate) = &self.gate {
                 if !self.sudo_needs_no_password().await {
-                    if let Some(answer) = gate.password(command, false, true).await {
-                        password = answer.password;
-                        self.put_sudo_password(password.clone());
-                    }
+                    // Unanswered or refused leaves `sudo -n`, whose own
+                    // message then ends up in the log view.
+                    let check = |pw| self.check_sudo_password(pw);
+                    password = gate.password(command, None, true, check).await.ok().flatten();
                 }
             }
         }
@@ -1170,12 +1176,9 @@ impl RusshExecConn {
         Self::lenient(self.exec_command_full(command).await?)
     }
 
-    /// Same `sudo -S -p '' -- sh -c …` shape as
-    /// `SshExecConn::exec_sudo_with_password`, including the "no PTY" choice
-    /// (so the password isn't echoed into captured output) and the same
-    /// stderr sniffing for a rejected password.
-    async fn exec_sudo_with_password(&self, command: &str, pw: &str) -> Result<CmdOutput, String> {
-        let wrapped = format!("sudo -S -p '' -- sh -c {}", shell_escape(command));
+    /// Run a `sudo -S` command line, typing `pw` into it. No PTY, so the
+    /// password isn't echoed into captured output.
+    async fn exec_with_stdin_password(&self, wrapped: &str, pw: &str) -> Result<CmdOutput, String> {
         let mut channel = self
             .handle
             .channel_open_session()
@@ -1190,17 +1193,33 @@ impl RusshExecConn {
             .await
             .map_err(|e| e.to_string())?;
         channel.eof().await.map_err(|e| e.to_string())?;
+        Ok(read_command_channel(&mut channel).await)
+    }
 
-        let out = read_command_channel(&mut channel).await;
-        let low = out.stderr.to_lowercase();
-        if out.code != 0
-            && (low.contains("try again")
-                || low.contains("incorrect password")
-                || low.contains("sorry"))
-        {
+    /// Same `sudo -S -p '' -- sh -c …` shape as
+    /// `SshExecConn::exec_sudo_with_password`, including the same stderr
+    /// sniffing for a rejected password.
+    async fn exec_sudo_with_password(&self, command: &str, pw: &str) -> Result<CmdOutput, String> {
+        let wrapped = format!("sudo -S -p '' -- sh -c {}", shell_escape(command));
+        let out = self.exec_with_stdin_password(&wrapped, pw).await?;
+        if rejected_password(&out) {
             return Err(SUDO_PASSWORD_INCORRECT.to_string());
         }
         Ok(out)
+    }
+
+    /// Does sudo accept `pw`? `-v` only validates, so this is quick however
+    /// long the command waiting on it takes; `-k` ignores cached credentials.
+    async fn check_sudo_password(&self, pw: String) -> Result<bool, String> {
+        let out = self.exec_with_stdin_password("sudo -k -S -p '' -v", &pw).await?;
+        match out.code {
+            0 => Ok(true),
+            _ if rejected_password(&out) => Ok(false),
+            code => Err(match out.stderr.trim() {
+                "" => format!("sudo failed (exit {code})"),
+                why => why.to_string(),
+            }),
+        }
     }
 
     /// Does sudo run for this login without asking for a password?
@@ -1218,25 +1237,24 @@ impl RusshExecConn {
 
     /// Ask the user before something that changes the host runs with root
     /// rights. Nothing to do for a read, or for a connection with no UI behind
-    /// it. Returns the password typed into the dialog, if it asked for one.
-    async fn approve(&self, command: &str, intent: Intent<'_>, through_sudo: bool) -> Result<Option<SudoAnswer>, String> {
+    /// it. A password typed into the dialog is in the session's slot after.
+    async fn approve(&self, command: &str, intent: Intent<'_>, through_sudo: bool) -> Result<(), String> {
         let (Some(gate), Intent::Change(label)) = (&self.gate, intent) else {
-            return Ok(None);
+            return Ok(());
         };
         let needs_password =
             through_sudo && self.sudo_password().is_none() && !self.sudo_needs_no_password().await;
-        let answer = gate.confirm(label, command, needs_password).await?;
-        Ok(answer.password.is_some().then_some(answer))
+        gate.confirm(label, command, needs_password, |pw| self.check_sudo_password(pw)).await
     }
 
     /// `sudo -n` first, then `sudo -S` with the session's password, asking for
     /// one when there is none or it is rejected.
     async fn run_sudo(&self, command: &str, intent: Intent<'_>) -> Result<CmdOutput, String> {
-        let typed = self.approve(command, intent, true).await?;
-        self.run_sudo_approved(command, intent == Intent::Read, typed).await
+        self.approve(command, intent, true).await?;
+        self.run_sudo_approved(command, intent == Intent::Read).await
     }
 
-    async fn run_sudo_approved(&self, command: &str, is_read: bool, mut typed: Option<SudoAnswer>) -> Result<CmdOutput, String> {
+    async fn run_sudo_approved(&self, command: &str, is_read: bool) -> Result<CmdOutput, String> {
         let noninteractive = format!("sudo -n -- sh -c {}", shell_escape(command));
         let np = self.exec_command_full(&noninteractive).await?;
         // When sudo needs no password, a failure is the command's own: report
@@ -1245,37 +1263,25 @@ impl RusshExecConn {
             return Ok(np);
         }
 
-        let mut wrong = false;
+        let mut rejected: Option<String> = None;
         for _ in 0..3 {
-            let answer = typed.take();
-            let remember = answer.as_ref().is_some_and(|a| a.remember);
-            let mut pw = answer.and_then(|a| a.password).or_else(|| self.sudo_password());
-            let mut remember = remember;
-            if pw.is_none() {
-                if let Some(gate) = &self.gate {
-                    if let Some(a) = gate.password(command, wrong, is_read).await {
-                        remember = a.remember;
-                        pw = a.password;
-                    }
+            let unanswered = if rejected.is_some() { SUDO_PASSWORD_INCORRECT } else { SUDO_PASSWORD_REQUIRED };
+            let cached = self.sudo_password().filter(|pw| rejected.as_ref() != Some(pw));
+            let pw = match (cached, &self.gate) {
+                (Some(pw), _) => Some(pw),
+                (None, Some(gate)) => {
+                    let check = |pw| self.check_sudo_password(pw);
+                    gate.password(command, rejected.as_deref(), is_read, check).await?
                 }
-            }
+                (None, None) => None,
+            };
             let Some(pw) = pw else {
-                return Err(if wrong { SUDO_PASSWORD_INCORRECT } else { SUDO_PASSWORD_REQUIRED }.to_string());
+                return Err(unanswered.to_string());
             };
             match self.exec_sudo_with_password(command, &pw).await {
-                // With a UI there is someone to ask again; forget the bad one.
-                Err(e) if e == SUDO_PASSWORD_INCORRECT && self.gate.is_some() => {
-                    self.put_sudo_password(None);
-                    wrong = true;
-                }
-                Err(e) => return Err(e),
-                Ok(out) => {
-                    self.put_sudo_password(Some(pw.clone()));
-                    if let (true, Some(gate)) = (remember, &self.gate) {
-                        gate.remember(&pw);
-                    }
-                    return Ok(out);
-                }
+                // With a UI there is someone to ask again.
+                Err(e) if e == SUDO_PASSWORD_INCORRECT && self.gate.is_some() => rejected = Some(pw),
+                result => return result,
             }
         }
         Err(SUDO_PASSWORD_INCORRECT.to_string())
@@ -1293,17 +1299,18 @@ impl RusshExecConn {
         }
         // A `sudo` typed into the command itself succeeds on the plain channel
         // wherever sudo is passwordless, so it is confirmed up front.
-        let mut approved = None;
-        if matches!(intent, Intent::Change(_)) && invokes_sudo(command) {
-            approved = Some(self.approve(command, intent, true).await?);
+        let approved = matches!(intent, Intent::Change(_)) && invokes_sudo(command);
+        if approved {
+            self.approve(command, intent, true).await?;
         }
         let plain = self.exec_command_full(command).await?;
         if !looks_like_permission_failure(&plain) {
             return Ok(plain);
         }
-        match approved {
-            Some(typed) => self.run_sudo_approved(command, false, typed).await,
-            None => self.run_sudo(command, intent).await,
+        if approved {
+            self.run_sudo_approved(command, false).await
+        } else {
+            self.run_sudo(command, intent).await
         }
     }
 
@@ -1356,7 +1363,7 @@ impl RusshExecConn {
     /// (killing a process): always confirmed, once, then run like `_auto`.
     pub async fn exec_command_confirmed(&self, command: &str, label: &str) -> Result<String, String> {
         if let Some(gate) = &self.gate {
-            gate.confirm(Some(label), command, false).await?;
+            gate.confirm(Some(label), command, false, |pw| self.check_sudo_password(pw)).await?;
         }
         // Already confirmed, so escalation only has to get the password.
         Self::lenient(self.exec_elevated(command, Intent::Read).await?)
