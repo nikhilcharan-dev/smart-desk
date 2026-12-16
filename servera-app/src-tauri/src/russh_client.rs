@@ -17,6 +17,7 @@
 
 use crate::known_hosts;
 use crate::russh_tunnel::RemoteForwards;
+use crate::sudo_gate::{invokes_sudo, Intent, PasswordSlot, SudoAnswer, SudoGate};
 use crate::ssh_client::{
     classify_is_root, classify_os_from_uname, classify_os_from_ver, looks_like_permission_failure,
     shell_escape, CmdOutput, RemoteOs, SUDO_PASSWORD_INCORRECT, SUDO_PASSWORD_REQUIRED,
@@ -184,7 +185,11 @@ pub struct RusshExecConn {
     handle: Arc<Handle<ClientHandler>>,
     pub remote_os: RemoteOs,
     pub is_root: bool,
-    pub sudo_password: Option<String>,
+    /// Shared by every clone, so a password typed mid-session reaches them all.
+    sudo_password: PasswordSlot,
+    /// Confirms privileged changes and asks for the sudo password; absent on
+    /// connections with no UI behind them (fleet, tunnels, tests).
+    gate: Option<Arc<SudoGate>>,
     pub host_key_fingerprint: Option<String>,
     /// `None` for a connection dialed without probes (`dial(.., probe: false)`)
     /// — the ones that only exist to carry a tunnel, a log stream or a fleet
@@ -812,7 +817,8 @@ impl RusshExecConn {
             handle,
             remote_os,
             is_root,
-            sudo_password: None,
+            sudo_password: PasswordSlot::default(),
+            gate: None,
             host_key_fingerprint: chain.host_key_fingerprint,
             ping,
             sftp: files::SftpSlot::default(),
@@ -961,8 +967,20 @@ impl RusshExecConn {
             .await
             .map_err(|e| e.to_string())?;
 
-        let password = sudo_password.or(self.sudo_password.as_deref());
-        match (elevate, password) {
+        let mut password = sudo_password.map(str::to_string).or_else(|| self.sudo_password());
+        // Following a log is a read: no confirmation, but sudo may still need
+        // the password.
+        if elevate && password.is_none() {
+            if let Some(gate) = &self.gate {
+                if !self.sudo_needs_no_password().await {
+                    if let Some(answer) = gate.password(command, false, true).await {
+                        password = answer.password;
+                        self.put_sudo_password(password.clone());
+                    }
+                }
+            }
+        }
+        match (elevate, password.as_deref()) {
             (true, Some(pw)) => {
                 // On a pty, and not a bare exec channel. Without one nothing
                 // tells the command the channel is gone: sshd just closes its
@@ -1087,7 +1105,14 @@ impl RusshExecConn {
     /// Mirrors `SshExecConn::set_sudo_password` — called on the freshly
     /// connected, not-yet-shared value, before it's stored for the session.
     pub fn set_sudo_password(&mut self, pw: Option<String>) {
-        self.sudo_password = pw;
+        self.put_sudo_password(pw);
+    }
+
+    /// Put this connection's privileged changes behind the UI's dialog. Called
+    /// with `set_sudo_password`, before the connection is shared.
+    pub fn set_sudo_gate(&mut self, app: AppHandle, session_id: &str, profile_id: Option<String>) {
+        let host = format!("{}@{}", self.user, self.dial_host);
+        self.gate = Some(Arc::new(SudoGate::new(app, session_id.to_string(), profile_id, host, self.sudo_password.clone())));
     }
 
     /// This connection's handle and remote-forward dispatch table, for
@@ -1178,38 +1203,163 @@ impl RusshExecConn {
         Ok(out)
     }
 
-    async fn run_sudo(&self, command: &str) -> Result<CmdOutput, String> {
-        let noninteractive = format!("sudo -n -- sh -c {}", shell_escape(command));
-        let np = self.exec_command_full(&noninteractive).await?;
-        if np.code == 0 {
-            return Ok(np);
-        }
-        if let Some(pw) = &self.sudo_password {
-            return self.exec_sudo_with_password(command, pw).await;
-        }
-        Err(SUDO_PASSWORD_REQUIRED.to_string())
+    /// Does sudo run for this login without asking for a password?
+    async fn sudo_needs_no_password(&self) -> bool {
+        matches!(self.exec_command_full("sudo -n true").await, Ok(o) if o.code == 0)
     }
 
-    pub async fn exec_elevated(&self, command: &str) -> Result<CmdOutput, String> {
-        if self.remote_os == RemoteOs::Windows || self.is_root {
+    pub(crate) fn sudo_password(&self) -> Option<String> {
+        self.sudo_password.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    fn put_sudo_password(&self, pw: Option<String>) {
+        *self.sudo_password.lock().unwrap_or_else(|p| p.into_inner()) = pw;
+    }
+
+    /// Ask the user before something that changes the host runs with root
+    /// rights. Nothing to do for a read, or for a connection with no UI behind
+    /// it. Returns the password typed into the dialog, if it asked for one.
+    async fn approve(&self, command: &str, intent: Intent<'_>, through_sudo: bool) -> Result<Option<SudoAnswer>, String> {
+        let (Some(gate), Intent::Change(label)) = (&self.gate, intent) else {
+            return Ok(None);
+        };
+        let needs_password =
+            through_sudo && self.sudo_password().is_none() && !self.sudo_needs_no_password().await;
+        let answer = gate.confirm(label, command, needs_password).await?;
+        Ok(answer.password.is_some().then_some(answer))
+    }
+
+    /// `sudo -n` first, then `sudo -S` with the session's password, asking for
+    /// one when there is none or it is rejected.
+    async fn run_sudo(&self, command: &str, intent: Intent<'_>) -> Result<CmdOutput, String> {
+        let typed = self.approve(command, intent, true).await?;
+        self.run_sudo_approved(command, intent == Intent::Read, typed).await
+    }
+
+    async fn run_sudo_approved(&self, command: &str, is_read: bool, mut typed: Option<SudoAnswer>) -> Result<CmdOutput, String> {
+        let noninteractive = format!("sudo -n -- sh -c {}", shell_escape(command));
+        let np = self.exec_command_full(&noninteractive).await?;
+        // When sudo needs no password, a failure is the command's own: report
+        // it rather than asking for a password and running the command again.
+        if np.code == 0 || self.sudo_needs_no_password().await {
+            return Ok(np);
+        }
+
+        let mut wrong = false;
+        for _ in 0..3 {
+            let answer = typed.take();
+            let remember = answer.as_ref().is_some_and(|a| a.remember);
+            let mut pw = answer.and_then(|a| a.password).or_else(|| self.sudo_password());
+            let mut remember = remember;
+            if pw.is_none() {
+                if let Some(gate) = &self.gate {
+                    if let Some(a) = gate.password(command, wrong, is_read).await {
+                        remember = a.remember;
+                        pw = a.password;
+                    }
+                }
+            }
+            let Some(pw) = pw else {
+                return Err(if wrong { SUDO_PASSWORD_INCORRECT } else { SUDO_PASSWORD_REQUIRED }.to_string());
+            };
+            match self.exec_sudo_with_password(command, &pw).await {
+                // With a UI there is someone to ask again; forget the bad one.
+                Err(e) if e == SUDO_PASSWORD_INCORRECT && self.gate.is_some() => {
+                    self.put_sudo_password(None);
+                    wrong = true;
+                }
+                Err(e) => return Err(e),
+                Ok(out) => {
+                    self.put_sudo_password(Some(pw.clone()));
+                    if let (true, Some(gate)) = (remember, &self.gate) {
+                        gate.remember(&pw);
+                    }
+                    return Ok(out);
+                }
+            }
+        }
+        Err(SUDO_PASSWORD_INCORRECT.to_string())
+    }
+
+    /// Run as the login user, escalating only if that is refused for lack of
+    /// privileges. A change that ends up running as root is confirmed first.
+    pub(crate) async fn exec_elevated(&self, command: &str, intent: Intent<'_>) -> Result<CmdOutput, String> {
+        if self.remote_os == RemoteOs::Windows {
             return self.exec_command_full(command).await;
+        }
+        if self.is_root {
+            self.approve(command, intent, false).await?;
+            return self.exec_command_full(command).await;
+        }
+        // A `sudo` typed into the command itself succeeds on the plain channel
+        // wherever sudo is passwordless, so it is confirmed up front.
+        let mut approved = None;
+        if matches!(intent, Intent::Change(_)) && invokes_sudo(command) {
+            approved = Some(self.approve(command, intent, true).await?);
         }
         let plain = self.exec_command_full(command).await?;
         if !looks_like_permission_failure(&plain) {
             return Ok(plain);
         }
-        self.run_sudo(command).await
+        match approved {
+            Some(typed) => self.run_sudo_approved(command, false, typed).await,
+            None => self.run_sudo(command, intent).await,
+        }
     }
 
+    async fn exec_auto(&self, command: &str, intent: Intent<'_>) -> Result<String, String> {
+        Self::lenient(self.exec_elevated(command, intent).await?)
+    }
+
+    async fn exec_root(&self, command: &str, intent: Intent<'_>) -> Result<String, String> {
+        if self.remote_os == RemoteOs::Windows {
+            return self.exec_command(command).await;
+        }
+        if self.is_root {
+            self.approve(command, intent, false).await?;
+            return self.exec_command(command).await;
+        }
+        Self::lenient(self.run_sudo(command, intent).await?)
+    }
+
+    // The unsuffixed forms are for changes, so that a caller that says nothing
+    // gets the confirmation; reads opt out with the `_read` forms.
+
     pub async fn exec_command_auto(&self, command: &str) -> Result<String, String> {
-        Self::lenient(self.exec_elevated(command).await?)
+        self.exec_auto(command, Intent::Change(None)).await
+    }
+
+    pub async fn exec_command_auto_read(&self, command: &str) -> Result<String, String> {
+        self.exec_auto(command, Intent::Read).await
+    }
+
+    /// `exec_command_auto` with a plain-words description for the dialog,
+    /// shown if the command ends up running as root.
+    pub async fn exec_command_auto_as(&self, command: &str, label: &str) -> Result<String, String> {
+        self.exec_auto(command, Intent::Change(Some(label))).await
     }
 
     pub async fn exec_command_sudo(&self, command: &str) -> Result<String, String> {
-        if self.remote_os == RemoteOs::Windows || self.is_root {
-            return self.exec_command(command).await;
+        self.exec_root(command, Intent::Change(None)).await
+    }
+
+    pub async fn exec_command_sudo_read(&self, command: &str) -> Result<String, String> {
+        self.exec_root(command, Intent::Read).await
+    }
+
+    /// `exec_command_sudo` with a plain-words description for the dialog.
+    pub async fn exec_command_sudo_as(&self, command: &str, label: &str) -> Result<String, String> {
+        self.exec_root(command, Intent::Change(Some(label))).await
+    }
+
+    /// For buttons that destroy something whether or not root is involved
+    /// (killing a process): always confirmed, once, then run like `_auto`.
+    pub async fn exec_command_confirmed(&self, command: &str, label: &str) -> Result<String, String> {
+        if let Some(gate) = &self.gate {
+            gate.confirm(Some(label), command, false).await?;
         }
-        Self::lenient(self.run_sudo(command).await?)
+        // Already confirmed, so escalation only has to get the password.
+        Self::lenient(self.exec_elevated(command, Intent::Read).await?)
     }
 
     /// One real round trip: write a byte to the persistent `cat` channel and

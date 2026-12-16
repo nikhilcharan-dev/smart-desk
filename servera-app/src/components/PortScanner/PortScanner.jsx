@@ -29,39 +29,15 @@ const KNOWN_PORTS = {
     11211: { name: 'Memcached', color: '#ef4444' },
 };
 
-function parsePorts(raw) {
-    const lines = raw.split('\n').filter(l => l.trim());
-    if (lines.length < 2) return [];
-
-    return lines.slice(1).map(line => {
-        const parts = line.trim().split(/\s+/);
-        if (parts.length < 4) return null;
-
-        // ss format: State Recv-Q Send-Q Local_Address:Port Peer_Address:Port Process
-        const state = parts[0];
-        const localAddr = parts[3] || '';
-        const processInfo = parts.slice(5).join(' ');
-
-        const lastColon = localAddr.lastIndexOf(':');
-        const address = localAddr.substring(0, lastColon);
-        const port = parseInt(localAddr.substring(lastColon + 1), 10);
-
-        if (isNaN(port)) return null;
-
-        const known = KNOWN_PORTS[port];
-
-        const pidMatch = processInfo.match(/pid=(\d+)/);
-
-        return {
-            port,
-            address: address || '*',
-            state,
-            pid: pidMatch ? parseInt(pidMatch[1], 10) : null,
-            process: processInfo.replace(/users:\(\("|"\)\)/g, '').replace(/,.*$/, '') || 'unknown',
-            service: known?.name || `Port ${port}`,
-            color: known?.color || '#6b7280',
-        };
-    }).filter(Boolean).sort((a, b) => a.port - b.port);
+// Decorates a backend PortEntry with the well-known service name and colour.
+function decoratePort(p) {
+    const known = KNOWN_PORTS[p.port];
+    return {
+        ...p,
+        process: p.process || 'unknown',
+        service: known?.name || `Port ${p.port}`,
+        color: known?.color || '#6b7280',
+    };
 }
 
 export default function PortScanner() {
@@ -75,24 +51,11 @@ export default function PortScanner() {
         setLoading(true);
         setError(null);
         try {
-            let output;
-            try {
-                // Elevate so PIDs of root-owned processes are visible (needed for
-                // Close Port). Routes through the backend sudo path, which uses
-                // the profile's stored sudo password or passwordless sudo.
-                output = await invoke('exec_ssh_command_sudo', {
-                    sessionId: MAIN_SESSION_ID,
-                    command: 'ss -tlnp || netstat -tlnp'
-                });
-            } catch {
-                // No sudo available — fall back to an unprivileged scan. Process
-                // names for other users' sockets will be missing.
-                output = await invoke('exec_ssh_command', {
-                    sessionId: MAIN_SESSION_ID,
-                    command: 'ss -tlnp 2>/dev/null || netstat -tlnp 2>/dev/null'
-                });
-            }
-            setPorts(parsePorts(output));
+            // Parsed per remote OS in the backend (os_support::ports). It scans
+            // elevated first so root-owned PIDs are visible (needed for Close
+            // Port) and falls back to an unprivileged scan without sudo.
+            const entries = await invoke('list_listening_ports', { sessionId: MAIN_SESSION_ID });
+            setPorts(entries.map(decoratePort));
         } catch (err) {
             setError(formatRemoteError(err, "Scanning listening ports"));
         } finally {
@@ -105,19 +68,12 @@ export default function PortScanner() {
             setError(`Cannot close port ${p.port}: no PID found (try scanning with sufficient privileges).`);
             return;
         }
-        if (!window.confirm(`Close port ${p.port}?\n\nThis will kill process "${p.process}" (PID ${p.pid}). Any service on this port will stop.`)) {
-            return;
-        }
         setKilling(p.pid);
         setError(null);
         try {
-            // Unmasked kill so a permission failure is visible to the backend,
-            // which then auto-escalates: plain `kill` for the user's own
-            // processes, sudo (stored password / NOPASSWD) for root-owned ones.
-            await invoke('exec_ssh_command', {
-                sessionId: MAIN_SESSION_ID,
-                command: `kill -9 ${p.pid}`
-            });
+            // The backend escalates a denied kill on its own (sudo with the
+            // stored password / NOPASSWD for root-owned processes).
+            await invoke('kill_process', { sessionId: MAIN_SESSION_ID, pid: p.pid });
             setTimeout(scanPorts, 500);
         } catch (err) {
             setError(formatRemoteError(err, `Closing port ${p.port}`));

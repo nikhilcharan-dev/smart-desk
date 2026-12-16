@@ -23,6 +23,14 @@ impl PackageManager for BrewManager {
         "brew upgrade"
     }
 
+    fn needs_root(&self) -> bool {
+        false
+    }
+
+    fn install_cmd(&self, pkg: &str) -> String {
+        format!("brew install {pkg}")
+    }
+
     fn parse_upgradable(&self, output: &str) -> Vec<PackageInfo> {
         // Brew output (with --versions):
         // package_name 1.2.3 < 1.2.4

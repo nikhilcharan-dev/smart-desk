@@ -1,9 +1,8 @@
 import { useState } from 'react';
-import { Settings2, Cpu, Key, Clock, ListTree, Database, Download } from 'lucide-react';
+import { Settings2, Key, Clock, ListTree, Database, Download } from 'lucide-react';
 import AppConfig from './Panels/AppConfig';
 import SSHKeys from './Panels/SSHKeys';
 import CronJobs from './Panels/CronJobs';
-import ServiceManager from './Panels/ServiceManager';
 import EnvManager from './Panels/EnvManager';
 import ImportProfiles from './Panels/ImportProfiles';
 import SidebarCustomizer from './Panels/SidebarCustomizer';
@@ -14,7 +13,6 @@ const TABS = [
     { id: 'sidebar', label: 'Sidebar Layout', icon: ListTree, component: SidebarCustomizer },
     { id: 'ssh', label: 'SSH Keys', icon: Key, component: SSHKeys },
     { id: 'cron', label: 'Cron Jobs', icon: Clock, component: CronJobs },
-    { id: 'services', label: 'Services', icon: Cpu, component: ServiceManager },
     { id: 'env', label: 'Environment', icon: Database, component: EnvManager },
     { id: 'import', label: 'Import Profiles', icon: Download, component: ImportProfiles },
 ];

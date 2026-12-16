@@ -71,7 +71,7 @@ export default function CommandHistoryPanel({
                 done
             `;
             const raw = await invoke("exec_ssh_command", {
-                sessionId: sessionId || "main-session",
+                sessionId: sessionId || "main-session", readOnly: true,
                 command: script,
             });
 

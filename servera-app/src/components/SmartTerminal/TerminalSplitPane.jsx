@@ -20,6 +20,7 @@ export default function TerminalSplitPane({
     onFocus,
     onClose,
     onOpenCloudBrowser,
+    initialCommand,
     style = {},
 }) {
     const canvasRef = useRef(null);
@@ -28,6 +29,7 @@ export default function TerminalSplitPane({
 
     const onOpenCloudBrowserRef = useRef(onOpenCloudBrowser);
     const initialThemeRef = useRef(theme);
+    const initialCommandRef = useRef(initialCommand);
 
     useEffect(() => {
         onOpenCloudBrowserRef.current = onOpenCloudBrowser;
@@ -143,14 +145,47 @@ export default function TerminalSplitPane({
         // Listen for output on this session's channel
         let unlisten;
         let cancelled = false;
+
+        // A pane opened to run something (a container shell) types it once,
+        // when the new shell has settled: output went quiet for a moment
+        // after the listener attached. Typed any earlier, the tty echoes it
+        // and the shell's line editor echoes it again. Output from before the
+        // listener attached is not replayed, so a quiet shell is waited for
+        // only so long.
+        let pendingCommand = initialCommandRef.current || null;
+        initialCommandRef.current = null;
+        let settleTimer = null;
+        let deadlineTimer = null;
+        const sendPending = () => {
+            clearTimeout(settleTimer);
+            clearTimeout(deadlineTimer);
+            if (!pendingCommand || cancelled) return;
+            const cmd = pendingCommand;
+            pendingCommand = null;
+            invoke("send_ssh_input", { sessionId, input: `${cmd}\n` }).catch(() => {});
+        };
+        const settle = (ms) => {
+            if (!pendingCommand) return;
+            clearTimeout(settleTimer);
+            settleTimer = setTimeout(sendPending, ms);
+        };
+
         // `cancelled` closes the gap between registering the listener and the
         // promise resolving: an unmount in that window used to leave `unlisten`
         // undefined, so the handler stayed attached for the rest of the session.
         listen(`ssh-output:${sessionId}`, (e) => {
             term.write(e.payload);
+            settle(250);
         }).then((fn) => {
-            if (cancelled) fn();
-            else unlisten = fn;
+            if (cancelled) {
+                fn();
+                return;
+            }
+            unlisten = fn;
+            if (pendingCommand) {
+                settle(700);
+                deadlineTimer = setTimeout(sendPending, 3000);
+            }
         });
 
         xtermRef.current = term;
@@ -158,6 +193,8 @@ export default function TerminalSplitPane({
 
         return () => {
             stopPastes();
+            clearTimeout(settleTimer);
+            clearTimeout(deadlineTimer);
             window.removeEventListener("resize", handleResize);
             window.removeEventListener("focus", handleResize);
             resizeObserver.disconnect();

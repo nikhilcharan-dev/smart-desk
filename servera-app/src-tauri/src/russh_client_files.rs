@@ -221,11 +221,14 @@ impl RusshExecConn {
 
     /// `exec_command_sudo` without its lenient exit-code handling: the full
     /// output, for callers that pass it through `strict`.
-    async fn sudo_full(&self, cmd: &str) -> Result<CmdOutput, String> {
-        if self.remote_os == RemoteOs::Windows || self.is_root {
+    async fn sudo_full(&self, cmd: &str, intent: Intent<'_>) -> Result<CmdOutput, String> {
+        if self.remote_os == RemoteOs::Windows {
+            self.exec_command_full(cmd).await
+        } else if self.is_root {
+            self.approve(cmd, intent, false).await?;
             self.exec_command_full(cmd).await
         } else {
-            self.run_sudo(cmd).await
+            self.run_sudo(cmd, intent).await
         }
     }
 
@@ -301,7 +304,7 @@ impl RusshExecConn {
             // Auto-elevating: stat'ing an item inside a directory the login user
             // cannot traverse is itself denied, and that is exactly the case the
             // permissions dialog exists to inspect.
-            _ => self.exec_command_auto(&format!("ls -ld {}", shell_escape(path))).await,
+            _ => self.exec_command_auto_read(&format!("ls -ld {}", shell_escape(path))).await,
         }
     }
 
@@ -375,7 +378,7 @@ impl RusshExecConn {
              printf 'F|||%s|||%s\\n' \"$sz\" \"$n\"; fi; done",
             shell_escape(base)
         );
-        let output = self.exec_command_sudo(&cmd).await?;
+        let output = self.exec_command_sudo_read(&cmd).await?;
         let mut nodes = Vec::new();
         for line in output.lines() {
             let mut parts = line.splitn(3, "|||");
@@ -446,7 +449,7 @@ impl RusshExecConn {
             // overwrite checks, so fall back to an elevated test rather than
             // reporting a protected path as free and silently clobbering it.
             Err(e) if self.can_escalate() && is_permission_error(&e) => self
-                .exec_command_sudo(&format!("test -e {} && echo yes", shell_escape(path)))
+                .exec_command_sudo_read(&format!("test -e {} && echo yes", shell_escape(path)))
                 .await
                 .map(|out| out.trim() == "yes")
                 .unwrap_or(false),
@@ -494,7 +497,7 @@ impl RusshExecConn {
             "sz=$(stat -c%s -- {p} 2>/dev/null || stat -f%z -- {p}) || exit 1; \
              [ \"$sz\" -le {MAX_EDIT_BYTES} ] || exit {EXIT_TOO_LARGE}; base64 < {p}"
         );
-        let out = self.sudo_full(&format!("sh -c {}", shell_escape(&inner))).await?;
+        let out = self.sudo_full(&format!("sh -c {}", shell_escape(&inner)), Intent::Read).await?;
         if out.code == EXIT_TOO_LARGE {
             return Err(too_large_for_editor(path));
         }
@@ -585,10 +588,12 @@ impl RusshExecConn {
             // .bashrc that sets noclobber) has no say in what `>` means.
             let inner = format!("cat -- {} > {}", shell_escape(&staged), shell_escape(path));
             let cmd = format!("sh -c {}", shell_escape(&inner));
+            let label = format!("Save {path} as root");
+            let intent = Intent::Change(Some(&label));
             let out = if always_sudo {
-                self.sudo_full(&cmd).await?
+                self.sudo_full(&cmd, intent).await?
             } else {
-                self.exec_elevated(&cmd).await?
+                self.exec_elevated(&cmd, intent).await?
             };
             strict(out).map(|_| ())
         }
@@ -870,7 +875,11 @@ impl RusshExecConn {
         // A directory was copied, not moved, so the staging tree is still there.
         // It may now be root-owned, hence the elevated removal.
         if is_dir {
-            let _ = self.run_elevated_or_plain(&rm_cmd).await;
+            // Our own staging copy: nothing of the user's to confirm.
+            let _ = match self.remote_os {
+                RemoteOs::Windows => self.exec_command(&rm_cmd).await,
+                _ => self.exec_command_sudo_read(&rm_cmd).await,
+            };
         }
 
         emit_progress(
@@ -1036,13 +1045,13 @@ impl RusshExecConn {
             src = shell_escape(remote_path),
             o = shell_escape(&owner),
         );
-        self.exec_command_sudo(&prepare)
+        self.exec_command_sudo_read(&prepare)
             .await
             .map_err(|e| format!("Could not stage {} for download: {}", remote_path, e))?;
 
         let staged = format!("{}/{}", staging, name);
         let result = self.download(app, &staged, local_path, name).await;
-        let _ = self.exec_command_sudo(&format!("rm -rf {}", shell_escape(&staging))).await;
+        let _ = self.exec_command_sudo_read(&format!("rm -rf {}", shell_escape(&staging))).await;
         result
     }
 

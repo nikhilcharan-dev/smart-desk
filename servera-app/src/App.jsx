@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -18,52 +18,58 @@ import Dashboard from "./components/Dashboard/Dashboard";
 import SmartTerminal from "./components/SmartTerminal/SmartTerminal";
 import TerminalSplitPane from "./components/SmartTerminal/TerminalSplitPane";
 import CommandHistoryPanel from "./components/SmartTerminal/CommandHistoryPanel";
-import TermHub from "./components/TermHub/TermHub";
-import SettingsHub from "./components/Settings/SettingsHub";
+const TermHub = lazy(() => import("./components/TermHub/TermHub"));
+const SettingsHub = lazy(() => import("./components/Settings/SettingsHub"));
 import ErrorBoundary from "./components/ErrorBoundary";
 
 // New Phase 2 Components
 import CommandPalette from "./components/CommandPalette/CommandPalette";
-import ProcessManager from "./components/ProcessManager/ProcessManager";
-import PortScanner from "./components/PortScanner/PortScanner";
-import Snippets from "./components/Snippets/Snippets";
-import LogViewer from "./components/LogViewer/LogViewer";
-import DockerManager from "./components/DockerManager/DockerManager";
-import UFWManager from "./components/UFWManager/UFWManager";
-import PackageManager from "./components/PackageManager/PackageManager";
+const ProcessManager = lazy(() => import("./components/ProcessManager/ProcessManager"));
+const ServiceManager = lazy(() => import("./components/ServiceManager/ServiceManager"));
+const PortScanner = lazy(() => import("./components/PortScanner/PortScanner"));
+const Snippets = lazy(() => import("./components/Snippets/Snippets"));
+const LogViewer = lazy(() => import("./components/LogViewer/LogViewer"));
+const DockerManager = lazy(() => import("./components/DockerManager/DockerManager"));
+const FirewallManager = lazy(() => import("./components/FirewallManager/FirewallManager"));
+const PackageManager = lazy(() => import("./components/PackageManager/PackageManager"));
 import PermissionModal from "./components/FileExplorer/PermissionModal";
 import MfaModal from "./components/Common/MfaModal";
+import SudoModal from "./components/Common/SudoModal";
 import HostKeyModal from "./components/Common/HostKeyModal";
-import TunnelManager from "./components/TunnelManager/TunnelManager";
-import FleetRunner from "./components/FleetRunner/FleetRunner";
-import PlaybookRunner from "./components/PlaybookRunner/PlaybookRunner";
-import CloudBrowser from "./components/CloudBrowser/CloudBrowser";
+const TunnelManager = lazy(() => import("./components/TunnelManager/TunnelManager"));
+const FleetRunner = lazy(() => import("./components/FleetRunner/FleetRunner"));
+const PlaybookRunner = lazy(() => import("./components/PlaybookRunner/PlaybookRunner"));
+const CloudBrowser = lazy(() => import("./components/CloudBrowser/CloudBrowser"));
 import TopBar from "./components/TopBar/TopBar";
 import QuickVaultModal from "./components/Vault/QuickVaultModal";
-import VaultManager from "./components/Vault/VaultManager";
+const VaultManager = lazy(() => import("./components/Vault/VaultManager"));
 import Modal from "./components/Common/Modal";
 import { DEFAULT_SIDEBAR_ITEMS } from "./constants";
 import StartupAnimation from "./components/StartupAnimation/StartupAnimation";
+
+// Shown while a view's code chunk loads on first visit.
+function ViewFallback() {
+    return (
+        <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "#6b7280" }}>
+            <RefreshCw size={18} style={{ animation: "spin 1s linear infinite" }} />
+        </div>
+    );
+}
 
 // Matches "localhost:PORT" / "127.0.0.1:PORT" printed by dev servers in
 // terminal output, so they can be forwarded and opened in Cloud Browser.
 const LOCAL_LINK_RE = /\b(?:localhost|127\.0\.0\.1):(\d{2,5})\b/g;
 
-// Every view still mounts after a connect, and once mounted none of them ever
-// unmount — scroll position, filters and open panels survive a tab switch. What
-// changed is that they no longer mount all at once: that fired every panel's
-// mount-time command simultaneously (ufw status, ss -tulpn, docker ps,
-// apt list --upgradable, ansible/terraform detection, ...) down a single exec
-// connection, which is what made login slow.
+// Only these views mount on connect. Every other view mounts the first time it
+// is opened (see the activeView effect) and, once mounted, never unmounts —
+// scroll position, filters and open panels survive a tab switch. Their code is
+// a React.lazy chunk, so nothing else is parsed or run, and none of their
+// mount-time commands (ufw status, ss, docker ps, apt list, ...) hit the single
+// exec connection, until the user actually opens them.
 //
-// So they queue instead. These three are what people actually land on and come
-// up first, close together; everything else follows one at a time behind them.
-// Opening a view early promotes it — it mounts immediately rather than waiting
-// for its slot (see the activeView effect).
-//
-// 'terminal' is in the priority list deliberately and is never unmounted or
-// gated: the shell has to stay alive for the whole login session so in-progress
-// work is never lost.
+// 'terminal' is in the list deliberately and is never unmounted or gated: the
+// shell has to stay alive for the whole login session so in-progress work is
+// never lost.
 const WARMUP_VIEWS = ["dashboard", "files", "terminal"];
 const WARMUP_STAGGER_MS = 700;
 
@@ -71,14 +77,6 @@ const WARMUP_STAGGER_MS = 700;
 // connection must hold before that budget is handed back.
 const AUTO_RECONNECT_MAX_ATTEMPTS = 3;
 const AUTO_RECONNECT_RESET_MS = 60_000;
-
-// The rest of the queue, derived from the sidebar so a newly added feature
-// joins it automatically. Wider spacing — nothing here is being looked at yet.
-const BACKGROUND_VIEWS = [
-    ...DEFAULT_SIDEBAR_ITEMS.map(item => item.id).filter(id => !WARMUP_VIEWS.includes(id)),
-    "settings",
-];
-const BACKGROUND_STAGGER_MS = 900;
 
 /* ─────────────────────────────────────
    TERMINAL THEMES
@@ -190,9 +188,8 @@ export default function App() {
     // terminal) survives switching away. See WARMUP_VIEWS.
     const [mountedViews, setMountedViews] = useState(() => new Set());
 
-    // Staged mount on connect: the priority views first, then everything else,
-    // one after another instead of every panel racing for the same exec
-    // connection at once.
+    // On connect only the warm views mount, one after another instead of every
+    // panel racing for the same exec connection at once.
     useEffect(() => {
         if (!connected) {
             setMountedViews(new Set());
@@ -203,23 +200,13 @@ export default function App() {
         const mount = (id) =>
             setMountedViews(prev => (prev.has(id) ? prev : new Set(prev).add(id)));
 
-        // `at` accumulates across both spreads, so the background queue starts
-        // where the priority one finished rather than overlapping it.
-        let at = 0;
-        const timers = [
-            ...WARMUP_VIEWS.slice(1).map(id => {
-                at += WARMUP_STAGGER_MS;
-                return setTimeout(() => mount(id), at);
-            }),
-            ...BACKGROUND_VIEWS.map(id => {
-                at += BACKGROUND_STAGGER_MS;
-                return setTimeout(() => mount(id), at);
-            }),
-        ];
+        const timers = WARMUP_VIEWS.slice(1).map((id, i) =>
+            setTimeout(() => mount(id), (i + 1) * WARMUP_STAGGER_MS)
+        );
         return () => timers.forEach(clearTimeout);
     }, [connected]);
 
-    // Opening a view that has not reached its slot yet mounts it right away.
+    // Opening a view mounts it (first visit) right away.
     useEffect(() => {
         if (!connected) return;
         setMountedViews(prev => (prev.has(activeView) ? prev : new Set(prev).add(activeView)));
@@ -613,49 +600,55 @@ export default function App() {
         document.addEventListener("mouseup", onMouseUp);
     }, []);
 
-    // Open a parallel split terminal session connected to the same VM
-    const openSplitTerminal = useCallback(async () => {
-        if (!connected) return;
-        if (terminalPanes.length >= 4) return;
+    // Open a parallel split terminal session connected to the same VM.
+    // `label` names the pane (and survives the renumbering on close);
+    // `command` is typed into its shell once the shell is up - the Docker
+    // panel's "shell into container" is this. Throws when no pane can open.
+    const openTerminalPane = useCallback(async ({ label, command } = {}) => {
+        if (!connected) throw new Error("Not connected");
+        if (terminalPanes.length >= 4) {
+            throw new Error("All four terminal panes are in use. Close one and try again.");
+        }
 
         if (!isTerminalOpen && !terminalOnlyMode) {
             setTerminalOpen(true);
         }
 
         const newSessionId = `sub-term-${Date.now()}`;
-        const newTitle = `Terminal ${terminalPanes.length + 1}`;
+        const newTitle = label || `Terminal ${terminalPanes.length + 1}`;
 
-        try {
-            if (connectedProfileId) {
-                await invoke("connect_to_profile", {
-                    profileId: connectedProfileId,
-                    sessionId: newSessionId,
-                    primary: false,
-                });
-            } else {
-                const { ip, user, connPort, connPassword, connPrivateKey, connProxyJump } = connParamsRef.current;
-                await invoke("start_ssh_session", {
-                    sessionId: newSessionId,
-                    ip,
-                    user,
-                    port: Number(connPort) || 22,
-                    password: connPassword || null,
-                    privateKey: connPrivateKey || null,
-                    proxyJump: connProxyJump || null,
-                    primary: false,
-                });
-            }
-
-            setTerminalPanes(prev => [...prev, { id: newSessionId, title: newTitle, isPrimary: false }]);
-            setActiveTermPaneId(newSessionId);
-
-            if (fitAddonRef.current) {
-                setTimeout(() => fitAndResize(fitAddonRef.current, MAIN_SESSION_ID), 100);
-            }
-        } catch (err) {
-            console.error("Failed to open split terminal session:", err);
+        if (connectedProfileId) {
+            await invoke("connect_to_profile", {
+                profileId: connectedProfileId,
+                sessionId: newSessionId,
+                primary: false,
+            });
+        } else {
+            const { ip, user, connPort, connPassword, connPrivateKey, connProxyJump } = connParamsRef.current;
+            await invoke("start_ssh_session", {
+                sessionId: newSessionId,
+                ip,
+                user,
+                port: Number(connPort) || 22,
+                password: connPassword || null,
+                privateKey: connPrivateKey || null,
+                proxyJump: connProxyJump || null,
+                primary: false,
+            });
         }
+
+        setTerminalPanes(prev => [...prev, { id: newSessionId, title: newTitle, label, isPrimary: false, initialCommand: command }]);
+        setActiveTermPaneId(newSessionId);
+
+        if (fitAddonRef.current) {
+            setTimeout(() => fitAndResize(fitAddonRef.current, MAIN_SESSION_ID), 100);
+        }
+        return newSessionId;
     }, [connected, connectedProfileId, isTerminalOpen, terminalOnlyMode, terminalPanes.length]);
+
+    const openSplitTerminal = useCallback(() => {
+        openTerminalPane().catch((err) => console.error("Failed to open split terminal session:", err));
+    }, [openTerminalPane]);
 
     // Close a secondary split terminal session
     const closeSplitTerminal = useCallback(async (paneId) => {
@@ -668,7 +661,7 @@ export default function App() {
                 const next = prev.filter(p => p.id !== paneId);
                 return next.map((p, idx) => ({
                     ...p,
-                    title: p.isPrimary ? "Terminal 1 (Primary)" : `Terminal ${idx + 1}`
+                    title: p.isPrimary ? "Terminal 1 (Primary)" : (p.label || `Terminal ${idx + 1}`)
                 }));
             });
             setActiveTermPaneId(prev => (prev === paneId ? MAIN_SESSION_ID : prev));
@@ -848,6 +841,7 @@ export default function App() {
                     flips — so they must be mounted on the login screen too. */}
                 <HostKeyModal />
                 <MfaModal />
+                <SudoModal />
                 <QuickVaultModal
                     isOpen={quickVaultOpen}
                     onClose={() => setQuickVaultOpen(false)}
@@ -970,105 +964,140 @@ export default function App() {
                     <div style={{ display: activeView === "cloudbrowser" ? "flex" : "none", flexDirection: "column", height: "100%", width: "100%" }}>
                         {mountedViews.has("cloudbrowser") && (
                             <ErrorBoundary>
-                                <CloudBrowser
-                                    active={activeView === "cloudbrowser"}
-                                    url={cloudBrowserUrl}
-                                    onClose={() => setCloudBrowserUrl(null)}
-                                    onCreateTunnel={() => setActiveView("tunnels")}
-                                />
+                                <Suspense fallback={<ViewFallback />}>
+                                    <CloudBrowser
+                                        active={activeView === "cloudbrowser"}
+                                        url={cloudBrowserUrl}
+                                        onClose={() => setCloudBrowserUrl(null)}
+                                        onCreateTunnel={() => setActiveView("tunnels")}
+                                    />
+                                </Suspense>
                             </ErrorBoundary>
                         )}
                     </div>
                     <div style={{ display: activeView === "termhub" ? "flex" : "none", flexDirection: "column", height: "100%", width: "100%" }}>
                         {mountedViews.has("termhub") && (
                             <ErrorBoundary>
-                                <TermHub />
+                                <Suspense fallback={<ViewFallback />}>
+                                    <TermHub />
+                                </Suspense>
                             </ErrorBoundary>
                         )}
                     </div>
                     <div style={{ display: activeView === "processes" ? "flex" : "none", flexDirection: "column", height: "100%", width: "100%" }}>
                         {mountedViews.has("processes") && (
                             <ErrorBoundary>
-                                <ProcessManager active={activeView === "processes"} />
+                                <Suspense fallback={<ViewFallback />}>
+                                    <ProcessManager active={activeView === "processes"} />
+                                </Suspense>
+                            </ErrorBoundary>
+                        )}
+                    </div>
+                    <div style={{ display: activeView === "services" ? "flex" : "none", flexDirection: "column", height: "100%", width: "100%" }}>
+                        {mountedViews.has("services") && (
+                            <ErrorBoundary>
+                                <Suspense fallback={<ViewFallback />}>
+                                    <ServiceManager active={activeView === "services"} />
+                                </Suspense>
                             </ErrorBoundary>
                         )}
                     </div>
                     <div style={{ display: activeView === "ports" ? "flex" : "none", flexDirection: "column", height: "100%", width: "100%" }}>
                         {mountedViews.has("ports") && (
                             <ErrorBoundary>
-                                <PortScanner />
+                                <Suspense fallback={<ViewFallback />}>
+                                    <PortScanner />
+                                </Suspense>
                             </ErrorBoundary>
                         )}
                     </div>
                     <div style={{ display: activeView === "logs" ? "flex" : "none", flexDirection: "column", height: "100%", width: "100%" }}>
                         {mountedViews.has("logs") && (
                             <ErrorBoundary>
-                                <LogViewer profileId={connectedProfileId} ip={ip} user={user} port={connPort} password={connPassword} privateKey={connPrivateKey} proxyJump={connProxyJump} active={activeView === "logs"} />
+                                <Suspense fallback={<ViewFallback />}>
+                                    <LogViewer profileId={connectedProfileId} ip={ip} user={user} port={connPort} password={connPassword} privateKey={connPrivateKey} proxyJump={connProxyJump} active={activeView === "logs"} />
+                                </Suspense>
                             </ErrorBoundary>
                         )}
                     </div>
                     <div style={{ display: activeView === "snippets" ? "flex" : "none", flexDirection: "column", height: "100%", width: "100%" }}>
                         {mountedViews.has("snippets") && (
                             <ErrorBoundary>
-                                <Snippets />
+                                <Suspense fallback={<ViewFallback />}>
+                                    <Snippets />
+                                </Suspense>
                             </ErrorBoundary>
                         )}
                     </div>
                     <div style={{ display: activeView === "vault" ? "flex" : "none", flexDirection: "column", height: "100%", width: "100%" }}>
                         {mountedViews.has("vault") && (
                             <ErrorBoundary>
-                                <VaultManager />
+                                <Suspense fallback={<ViewFallback />}>
+                                    <VaultManager />
+                                </Suspense>
                             </ErrorBoundary>
                         )}
                     </div>
                     <div style={{ display: activeView === "docker" ? "flex" : "none", flexDirection: "column", height: "100%", width: "100%" }}>
                         {mountedViews.has("docker") && (
                             <ErrorBoundary>
-                                <DockerManager active={activeView === "docker"} />
+                                <Suspense fallback={<ViewFallback />}>
+                                    <DockerManager active={activeView === "docker"} onOpenTerminal={openTerminalPane} />
+                                </Suspense>
                             </ErrorBoundary>
                         )}
                     </div>
                     <div style={{ display: activeView === "tunnels" ? "flex" : "none", flexDirection: "column", height: "100%", width: "100%" }}>
                         {mountedViews.has("tunnels") && (
                             <ErrorBoundary>
-                                <TunnelManager
-                                    ip={ip}
-                                    user={user}
-                                    port={connPort}
-                                    password={connPassword}
-                                    privateKey={connPrivateKey}
-                                    proxyJump={connProxyJump}
-                                    profileId={connectedProfileId}
-                                    onOpenCloudBrowser={openInCloudBrowser}
-                                />
+                                <Suspense fallback={<ViewFallback />}>
+                                    <TunnelManager
+                                        ip={ip}
+                                        user={user}
+                                        port={connPort}
+                                        password={connPassword}
+                                        privateKey={connPrivateKey}
+                                        proxyJump={connProxyJump}
+                                        profileId={connectedProfileId}
+                                        onOpenCloudBrowser={openInCloudBrowser}
+                                    />
+                                </Suspense>
                             </ErrorBoundary>
                         )}
                     </div>
                     <div style={{ display: activeView === "fleet" ? "flex" : "none", flexDirection: "column", height: "100%", width: "100%" }}>
                         {mountedViews.has("fleet") && (
                             <ErrorBoundary>
-                                <FleetRunner />
+                                <Suspense fallback={<ViewFallback />}>
+                                    <FleetRunner />
+                                </Suspense>
                             </ErrorBoundary>
                         )}
                     </div>
                     <div style={{ display: activeView === "playbooks" ? "flex" : "none", flexDirection: "column", height: "100%", width: "100%" }}>
                         {mountedViews.has("playbooks") && (
                             <ErrorBoundary>
-                                <PlaybookRunner />
+                                <Suspense fallback={<ViewFallback />}>
+                                    <PlaybookRunner />
+                                </Suspense>
                             </ErrorBoundary>
                         )}
                     </div>
                     <div style={{ display: activeView === "ufw" ? "flex" : "none", flexDirection: "column", height: "100%", width: "100%" }}>
                         {mountedViews.has("ufw") && (
                             <ErrorBoundary>
-                                <UFWManager />
+                                <Suspense fallback={<ViewFallback />}>
+                                    <FirewallManager />
+                                </Suspense>
                             </ErrorBoundary>
                         )}
                     </div>
                     <div style={{ display: activeView === "apt" ? "flex" : "none", flexDirection: "column", height: "100%", width: "100%" }}>
                         {mountedViews.has("apt") && (
                             <ErrorBoundary>
-                                <PackageManager />
+                                <Suspense fallback={<ViewFallback />}>
+                                    <PackageManager />
+                                </Suspense>
                             </ErrorBoundary>
                         )}
                     </div>
@@ -1086,7 +1115,9 @@ export default function App() {
                     <div style={{ display: activeView === "settings" ? "flex" : "none", flexDirection: "column", height: "100%", width: "100%" }}>
                         {mountedViews.has("settings") && (
                             <ErrorBoundary>
-                                <SettingsHub sidebarItems={sidebarItems} setSidebarItems={setSidebarItems} active={activeView === "settings"} />
+                                <Suspense fallback={<ViewFallback />}>
+                                    <SettingsHub sidebarItems={sidebarItems} setSidebarItems={setSidebarItems} active={activeView === "settings"} />
+                                </Suspense>
                             </ErrorBoundary>
                         )}
                     </div>
@@ -1308,6 +1339,7 @@ export default function App() {
                                 onFocus={() => setActiveTermPaneId(pane.id)}
                                 onClose={() => closeSplitTerminal(pane.id)}
                                 onOpenCloudBrowser={handleLocalLinkClickRef.current}
+                                initialCommand={pane.initialCommand}
                             />
                         ))}
 
@@ -1353,6 +1385,7 @@ export default function App() {
 
             <HostKeyModal />
             <MfaModal />
+            <SudoModal />
 
             <Modal
                 isOpen={!!portConfirm}

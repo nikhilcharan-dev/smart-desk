@@ -12,7 +12,7 @@ impl PackageManager for AptManager {
     }
 
     fn update_cmd(&self) -> &str {
-        "sudo apt-get update -qq"
+        "apt-get update -qq"
     }
 
     fn list_upgradable_cmd(&self) -> &str {
@@ -20,7 +20,11 @@ impl PackageManager for AptManager {
     }
 
     fn upgrade_cmd(&self) -> &str {
-        "sudo DEBIAN_FRONTEND=noninteractive apt-get upgrade -y"
+        "DEBIAN_FRONTEND=noninteractive apt-get upgrade -y"
+    }
+
+    fn install_cmd(&self, pkg: &str) -> String {
+        format!("apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y {pkg}")
     }
 
     fn parse_upgradable(&self, output: &str) -> Vec<PackageInfo> {

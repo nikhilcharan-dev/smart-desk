@@ -13,6 +13,7 @@ mod vscode_remote;
 mod vault;
 mod russh_client;
 mod russh_tunnel;
+mod sudo_gate;
 
 use ai_config::{AiConfig, AiConfigManager};
 use profile_manager::{Profile, ProfileManager};
@@ -42,6 +43,8 @@ struct AppState {
     russh_ptys: Mutex<HashMap<String, russh_client::RusshPtySession>>,
     mfa_channels: Mutex<HashMap<String, MfaSender>>,
     host_key_channels: Mutex<HashMap<String, HostKeySender>>,
+    /// Open sudo dialogs by request id. See sudo_gate.rs.
+    sudo_channels: Mutex<HashMap<String, tokio::sync::oneshot::Sender<sudo_gate::SudoAnswer>>>,
     // Session ids that trust an unknown host key on first sight instead of
     // prompting — set for saved-profile connections, where the user already
     // vouched for the host by saving it. Changed keys still hard-refuse.
@@ -61,6 +64,7 @@ impl AppState {
             russh_ptys: Mutex::new(HashMap::new()),
             mfa_channels: Mutex::new(HashMap::new()),
             host_key_channels: Mutex::new(HashMap::new()),
+            sudo_channels: Mutex::new(HashMap::new()),
             auto_trust_sessions: Mutex::new(HashSet::new()),
             log_streams: Mutex::new(HashMap::new()),
             russh_tunnels: Mutex::new(HashMap::new()),
@@ -140,6 +144,17 @@ impl AppState {
         guard.remove(id);
     }
 
+    fn register_sudo(&self, id: &str, tx: tokio::sync::oneshot::Sender<sudo_gate::SudoAnswer>) {
+        let mut guard = self.sudo_channels.lock().unwrap_or_else(|p| p.into_inner());
+        guard.insert(id.to_string(), tx);
+    }
+
+    /// Remove a pending dialog without answering it (timeout cleanup).
+    fn take_sudo(&self, id: &str) -> Option<tokio::sync::oneshot::Sender<sudo_gate::SudoAnswer>> {
+        let mut guard = self.sudo_channels.lock().unwrap_or_else(|p| p.into_inner());
+        guard.remove(id)
+    }
+
     /// Mark (or clear) a session as auto-trusting unknown host keys.
     fn set_auto_trust(&self, id: &str, on: bool) {
         let mut guard = self.auto_trust_sessions.lock().unwrap_or_else(|p| p.into_inner());
@@ -197,6 +212,8 @@ struct SessionDial {
     /// detection when present.
     remote_os: Option<ssh_client::RemoteOs>,
     sudo_password: Option<String>,
+    /// Set for saved profiles, which can remember a typed sudo password.
+    profile_id: Option<String>,
 }
 
 /// Open the terminal and connection for `session_id`, returning the host key
@@ -237,6 +254,9 @@ async fn open_session(
     };
     let mut conn = RusshExecConn::dial(&target, app, session_id, dial.remote_os, primary).await?;
     conn.set_sudo_password(dial.sudo_password.clone());
+    if primary {
+        conn.set_sudo_gate(app.clone(), session_id, dial.profile_id.clone());
+    }
     let pty = conn.open_pty(app.clone(), session_id.to_string()).await?;
 
     let fingerprint = conn.host_key_fingerprint.clone().unwrap_or_default();
@@ -371,6 +391,7 @@ async fn connect_to_profile(
             jump: dial_jump,
             remote_os: profile.remote_os.as_ref().map(|s| ssh_client::RemoteOs::from_str(s)),
             sudo_password: profile_manager::get_password("servera-sudo", &key_user).ok(),
+            profile_id: Some(profile_id.clone()),
         })
     })?;
 
@@ -422,6 +443,7 @@ async fn start_ssh_session(
         jump: dial_jump,
         remote_os: None,
         sudo_password: None,
+        profile_id: None,
     };
     let (fingerprint, _os) = open_session(&state, &app, &session_id, &dial, primary != Some(false)).await?;
     Ok(fingerprint)
@@ -475,6 +497,8 @@ fn disconnect_all(state: State<'_, AppState>) {
     // handshake can't resolve against the next connection's session id.
     state.mfa_channels.lock().unwrap_or_else(|p| p.into_inner()).clear();
     state.host_key_channels.lock().unwrap_or_else(|p| p.into_inner()).clear();
+    // Dropping a sender answers its dialog with "no".
+    state.sudo_channels.lock().unwrap_or_else(|p| p.into_inner()).clear();
     state.auto_trust_sessions.lock().unwrap_or_else(|p| p.into_inner()).clear();
 }
 
@@ -487,10 +511,17 @@ fn resize_terminal(state: State<'_, AppState>, session_id: String, cols: u32, ro
 }
 
 #[tauri::command]
-async fn exec_ssh_command(state: State<'_, AppState>, session_id: String, command: String) -> Result<String, String> {
+async fn exec_ssh_command(state: State<'_, AppState>, session_id: String, command: String, read_only: Option<bool>) -> Result<String, String> {
     // Auto-fallback: run as the login user, transparently escalating to sudo
     // only when the command fails for lack of privileges.
-    conn_for(&state, &session_id)?.exec_command_auto(&command).await
+    // `read_only` is the panel saying "this only reads": anything else is
+    // confirmed by the user before it runs as root.
+    let conn = conn_for(&state, &session_id)?;
+    if read_only == Some(true) {
+        conn.exec_command_auto_read(&command).await
+    } else {
+        conn.exec_command_auto(&command).await
+    }
 }
 
 /// Always-elevate variant of `exec_ssh_command`. Runs the command through the
@@ -499,8 +530,25 @@ async fn exec_ssh_command(state: State<'_, AppState>, session_id: String, comman
 /// "Run with sudo" toggle for commands that succeed with degraded output as a
 /// normal user (e.g. `ss -tlnp` without process names).
 #[tauri::command]
-async fn exec_ssh_command_sudo(state: State<'_, AppState>, session_id: String, command: String) -> Result<String, String> {
-    conn_for(&state, &session_id)?.exec_command_sudo(&command).await
+async fn exec_ssh_command_sudo(state: State<'_, AppState>, session_id: String, command: String, read_only: Option<bool>) -> Result<String, String> {
+    let conn = conn_for(&state, &session_id)?;
+    if read_only == Some(true) {
+        conn.exec_command_sudo_read(&command).await
+    } else {
+        conn.exec_command_sudo(&command).await
+    }
+}
+
+/// The user's answer to a `sudo-request` dialog.
+#[tauri::command]
+fn resolve_sudo_request(state: State<'_, AppState>, request_id: String, approved: bool, password: Option<String>, remember: bool) -> bool {
+    match state.take_sudo(&request_id) {
+        Some(tx) => {
+            let password = password.filter(|p| !p.is_empty());
+            tx.send(sudo_gate::SudoAnswer { approved, password, remember }).is_ok()
+        }
+        None => false,
+    }
 }
 
 /// Round-trip SSH latency for a session: one real round trip on a dedicated
@@ -1013,6 +1061,7 @@ async fn get_system_metadata(state: State<'_, AppState>, session_id: String) -> 
         Ok(serde_json::json!({
             "manager": manager_name,
             "has_manager": has_manager,
+            "needs_root": manager.as_ref().is_some_and(|m| m.needs_root()),
         }))
     })
 }
@@ -1023,8 +1072,12 @@ async fn get_package_updates(state: State<'_, AppState>, session_id: String) -> 
     let manager = tokio::task::block_in_place(|| os_support::detect_package_manager(blocking_exec(&conn)))
         .ok_or_else(|| "No supported package manager detected on this host".to_string())?;
 
-    // 1. Refresh
-    let _ = conn.exec_command(manager.update_cmd()).await;
+    // 1. Refresh. It only re-reads package indexes, so it is not confirmed.
+    if manager.needs_root() {
+        conn.exec_command_sudo_read(manager.update_cmd()).await?;
+    } else {
+        conn.exec_command(manager.update_cmd()).await?;
+    }
 
     // 2. List
     let output = conn.exec_command(manager.list_upgradable_cmd()).await?;
@@ -1039,7 +1092,44 @@ async fn perform_package_upgrade(state: State<'_, AppState>, session_id: String)
     let manager = tokio::task::block_in_place(|| os_support::detect_package_manager(blocking_exec(&conn)))
         .ok_or_else(|| "No supported package manager detected on this host".to_string())?;
 
-    conn.exec_command(manager.upgrade_cmd()).await
+    if manager.needs_root() {
+        let label = format!("Upgrade all packages with {}", manager.name());
+        conn.exec_command_sudo_as(manager.upgrade_cmd(), &label).await
+    } else {
+        conn.exec_command(manager.upgrade_cmd()).await
+    }
+}
+
+/// Processes on the host, parsed per OS (see `os_support::processes`).
+#[tauri::command]
+async fn list_processes(state: State<'_, AppState>, session_id: String) -> Result<Vec<os_support::processes::ProcessEntry>, String> {
+    let conn = conn_for(&state, &session_id)?;
+    let out = conn.exec_command_auto_read(&os_support::processes::list_cmd(conn.remote_os)).await?;
+    Ok(os_support::processes::parse(conn.remote_os, &out))
+}
+
+/// Force-kill one process, after the user confirms. The PID is a `u32`, so
+/// nothing user-typed reaches the remote shell.
+#[tauri::command]
+async fn kill_process(state: State<'_, AppState>, session_id: String, pid: u32) -> Result<(), String> {
+    let conn = conn_for(&state, &session_id)?;
+    conn.exec_command_confirmed(&os_support::processes::kill_cmd(conn.remote_os, pid), &format!("Force-kill process {pid}"))
+        .await?;
+    Ok(())
+}
+
+/// Listening TCP ports. Elevated first so root-owned sockets show their PID
+/// (needed for Close Port); falls back to an unprivileged scan when sudo is
+/// unavailable, in which case other users' process names are missing.
+#[tauri::command]
+async fn list_listening_ports(state: State<'_, AppState>, session_id: String) -> Result<Vec<os_support::ports::PortEntry>, String> {
+    let conn = conn_for(&state, &session_id)?;
+    let cmd = os_support::ports::list_cmd(conn.remote_os);
+    let out = match conn.exec_command_sudo_read(&cmd).await {
+        Ok(out) => out,
+        Err(_) => conn.exec_command(&cmd).await?,
+    };
+    Ok(os_support::ports::parse(conn.remote_os, &out))
 }
 
 #[tauri::command]
@@ -1048,6 +1138,237 @@ async fn get_standard_metrics(state: State<'_, AppState>, session_id: String) ->
     let monitor = os_support::get_monitor(conn.remote_os);
     let output = conn.exec_command(&monitor.gather_stats_cmd()).await?;
     monitor.parse_stats(&output)
+}
+
+/* =========================
+   FIREWALL (ufw / firewalld)
+   ========================= */
+
+use os_support::firewall::{self, Backend, FirewallInfo, FirewallStatus};
+
+/// Which firewall the host runs, and what to offer to install when it has none.
+#[tauri::command]
+async fn firewall_detect(state: State<'_, AppState>, session_id: String) -> Result<FirewallInfo, String> {
+    let conn = conn_for(&state, &session_id)?;
+    if conn.remote_os != ssh_client::RemoteOs::Linux {
+        return Ok(FirewallInfo { backend: None, install_package: None });
+    }
+    let out = conn.exec_command(&firewall::detect_cmd()).await.unwrap_or_default();
+    let backend = firewall::choose_backend(&out);
+    let install_package = if backend.is_none() {
+        tokio::task::block_in_place(|| os_support::detect_package_manager(blocking_exec(&conn)))
+            .and_then(|m| firewall::install_package(m.name()))
+            .map(str::to_string)
+    } else {
+        None
+    };
+    Ok(FirewallInfo { backend, install_package })
+}
+
+// Every firewall operation needs root, so all of these take the always-elevate
+// path: `sudo -n`, then the profile's stored sudo password.
+
+#[tauri::command]
+async fn firewall_status(state: State<'_, AppState>, session_id: String, backend: Backend) -> Result<FirewallStatus, String> {
+    let out = conn_for(&state, &session_id)?.exec_command_sudo_read(&backend.status_cmd()).await?;
+    backend.parse_status(&out)
+}
+
+#[tauri::command]
+async fn firewall_toggle(state: State<'_, AppState>, session_id: String, backend: Backend, enable: bool) -> Result<(), String> {
+    let label = if enable {
+        "Enable the firewall. Without a rule that allows SSH this WILL lock you out."
+    } else {
+        "Disable the firewall. This may expose every port."
+    };
+    conn_for(&state, &session_id)?.exec_command_sudo_as(&backend.toggle_cmd(enable), label).await?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn firewall_add_rule(state: State<'_, AppState>, session_id: String, backend: Backend, action: String, target: String, proto: String) -> Result<(), String> {
+    let cmd = backend.add_rule_cmd(&action, &target, &proto)?;
+    let label = format!("Add a firewall rule: {action} {target} ({proto})");
+    conn_for(&state, &session_id)?.exec_command_sudo_as(&cmd, &label).await?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn firewall_delete_rule(state: State<'_, AppState>, session_id: String, backend: Backend, id: String) -> Result<(), String> {
+    let cmd = backend.delete_rule_cmd(&id)?;
+    conn_for(&state, &session_id)?.exec_command_sudo_as(&cmd, "Delete a firewall rule").await?;
+    Ok(())
+}
+
+/// Install the distro's default firewall with the host's own package manager.
+#[tauri::command]
+async fn firewall_install(state: State<'_, AppState>, session_id: String) -> Result<String, String> {
+    let conn = conn_for(&state, &session_id)?;
+    let (pkg, cmd) = tokio::task::block_in_place(|| {
+        let manager = os_support::detect_package_manager(blocking_exec(&conn))
+            .ok_or_else(|| "No supported package manager detected on this host".to_string())?;
+        let pkg = firewall::install_package(manager.name())
+            .ok_or_else(|| format!("No supported firewall package for {}", manager.name()))?;
+        Ok::<_, String>((pkg, manager.install_cmd(pkg)))
+    })?;
+    let script = format!("sh -c {}", ssh_client::shell_escape(&cmd));
+    conn.exec_command_sudo_as(&script, &format!("Install {pkg}")).await?;
+    Ok(pkg.to_string())
+}
+
+/* =========================
+   SERVICES (systemd / launchd / Windows SCM)
+   ========================= */
+
+use os_support::docker;
+use os_support::services::{self, InitSystem, ServiceAction, ServiceEntry, ServiceField, ServicesInfo};
+
+/// The init system a host's OS implies; on Linux only systemd is managed, and
+/// `services_detect` has already said whether it is running.
+fn init_system_for(os: ssh_client::RemoteOs) -> InitSystem {
+    match os {
+        ssh_client::RemoteOs::Linux => InitSystem::Systemd,
+        ssh_client::RemoteOs::Darwin => InitSystem::Launchd,
+        ssh_client::RemoteOs::Windows => InitSystem::Windows,
+    }
+}
+
+#[tauri::command]
+async fn services_detect(state: State<'_, AppState>, session_id: String) -> Result<ServicesInfo, String> {
+    let conn = conn_for(&state, &session_id)?;
+    let probe = if conn.remote_os == ssh_client::RemoteOs::Linux {
+        conn.exec_command(&services::detect_cmd()).await.unwrap_or_default()
+    } else {
+        String::new()
+    };
+    Ok(services::detect(conn.remote_os, &probe))
+}
+
+/// Every service with its state and boot setting. systemd and the Windows SCM
+/// list for any user; launchd's system domain is root's.
+#[tauri::command]
+async fn services_list(state: State<'_, AppState>, session_id: String, init: InitSystem) -> Result<Vec<ServiceEntry>, String> {
+    let conn = conn_for(&state, &session_id)?;
+    let cmd = services::list_cmd(init);
+    let out = match init {
+        InitSystem::Launchd => conn.exec_command_sudo_read(&cmd).await?,
+        _ => conn.exec_command(&cmd).await?,
+    };
+    Ok(services::parse_list(init, &out))
+}
+
+/// Start, stop, restart, enable or disable one service. Always as root, so
+/// the sudo gate confirms it first, in words (with a warning for sshd).
+#[tauri::command]
+async fn service_action(
+    state: State<'_, AppState>,
+    session_id: String,
+    init: InitSystem,
+    name: String,
+    action: ServiceAction,
+) -> Result<(), String> {
+    let cmd = services::action_cmd(init, &name, action)?;
+    let label = services::action_label(&name, action);
+    conn_for(&state, &session_id)?.exec_command_sudo_as(&cmd, &label).await?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn service_detail(state: State<'_, AppState>, session_id: String, init: InitSystem, name: String) -> Result<Vec<ServiceField>, String> {
+    let conn = conn_for(&state, &session_id)?;
+    let cmd = services::detail_cmd(init, &name)?;
+    let out = match init {
+        InitSystem::Launchd => conn.exec_command_sudo_read(&cmd).await?,
+        _ => conn.exec_command(&cmd).await?,
+    };
+    Ok(services::parse_detail(init, &out))
+}
+
+/// The service's recent log. Elevated first: another user's journal is
+/// root's to read. Without sudo it shows what the login user may see.
+#[tauri::command]
+async fn service_logs(state: State<'_, AppState>, session_id: String, init: InitSystem, name: String, lines: u32) -> Result<String, String> {
+    let conn = conn_for(&state, &session_id)?;
+    let cmd = services::logs_cmd(init, &name, lines)?;
+    match conn.exec_command_sudo_read(&cmd).await {
+        Ok(out) => Ok(out),
+        Err(_) => conn.exec_command(&cmd).await,
+    }
+}
+
+/* =========================
+   DOCKER (stats, inspect, Compose stacks)
+   ========================= */
+
+/// Whether this login has to go through sudo to reach the docker socket.
+async fn docker_needs_sudo(conn: &RusshExecConn) -> bool {
+    match conn.exec_command_full("docker ps -q").await {
+        Ok(out) => out.code != 0 && ssh_client::looks_like_permission_failure(&out),
+        Err(_) => true,
+    }
+}
+
+/// One CPU/memory sample of every running container.
+#[tauri::command]
+async fn docker_stats(state: State<'_, AppState>, session_id: String) -> Result<Vec<docker::ContainerStats>, String> {
+    let out = conn_for(&state, &session_id)?.exec_command_auto_read(&docker::stats_cmd()).await?;
+    Ok(docker::parse_stats(&out))
+}
+
+#[tauri::command]
+async fn docker_inspect(state: State<'_, AppState>, session_id: String, container: String) -> Result<serde_json::Value, String> {
+    let cmd = docker::inspect_cmd(&container)?;
+    let out = conn_for(&state, &session_id)?.exec_command_auto_read(&cmd).await?;
+    docker::parse_inspect(&out)
+}
+
+/// Compose stacks: the projects Compose knows (running or stopped), plus
+/// compose files on disk that were never brought up.
+#[tauri::command]
+async fn compose_list(state: State<'_, AppState>, session_id: String) -> Result<Vec<docker::ComposeStack>, String> {
+    let conn = conn_for(&state, &session_id)?;
+    let find_cmd = docker::compose_find_cmd();
+    let (ls, found) = tokio::join!(
+        conn.exec_command_auto_read(docker::COMPOSE_LS_CMD),
+        conn.exec_command(&find_cmd),
+    );
+    // Compose v1 has no `ls`, which is fine. Sudo that could not finish is
+    // not: every deployed stack would show as never brought up.
+    let ls = match ls {
+        Ok(out) => out,
+        Err(e) if e.contains("SUDO_") => return Err(e),
+        Err(_) => String::new(),
+    };
+    Ok(docker::merge_stacks(&ls, &found.unwrap_or_default()))
+}
+
+/// Up, down, restart, stop, pull or read the logs of one stack. Down and stop
+/// take containers away whether or not root is involved, so they are always
+/// confirmed; the rest only when they end up running through sudo.
+#[tauri::command]
+async fn compose_action(
+    state: State<'_, AppState>,
+    session_id: String,
+    name: String,
+    project: Option<String>,
+    files: Vec<String>,
+    action: docker::ComposeAction,
+) -> Result<String, String> {
+    let conn = conn_for(&state, &session_id)?;
+    let cmd = docker::compose_cmd(project.as_deref(), &files, action)?;
+    match action {
+        docker::ComposeAction::Logs => conn.exec_command_auto_read(&cmd).await,
+        docker::ComposeAction::Down => {
+            let label = format!("Take down Compose stack {name}: its containers and networks are removed (volumes are kept)");
+            conn.exec_command_confirmed(&cmd, &label).await
+        }
+        docker::ComposeAction::Stop => {
+            conn.exec_command_confirmed(&cmd, &format!("Stop every container of Compose stack {name}")).await
+        }
+        docker::ComposeAction::Up => conn.exec_command_auto_as(&cmd, &format!("Bring up Compose stack {name}")).await,
+        docker::ComposeAction::Restart => conn.exec_command_auto_as(&cmd, &format!("Restart Compose stack {name}")).await,
+        docker::ComposeAction::Pull => conn.exec_command_auto_as(&cmd, &format!("Pull the images of Compose stack {name}")).await,
+    }
 }
 
 /* =========================
@@ -1084,6 +1405,12 @@ async fn start_log_stream(
             ssh_client::RemoteOs::Windows => "powershell -NoProfile -Command \"Get-WinEvent -LogName System -MaxEvents 50\"".to_string(),
             _ => "journalctl -f --no-pager 2>/dev/null || echo 'journalctl not available'".to_string(),
         }
+    } else if let Some(unit) = log_path.strip_prefix("__unit__:") {
+        services::follow_cmd(init_system_for(remote_os), unit)?
+    } else if let Some(container) = log_path.strip_prefix("__docker__:") {
+        docker::container_follow_cmd(container)?
+    } else if let Some(project) = log_path.strip_prefix("__compose__:") {
+        docker::compose_follow_cmd(project)?
     } else {
         match remote_os {
             ssh_client::RemoteOs::Windows => format!("powershell -NoProfile -Command \"Get-Content -Path {} -Wait -Tail 20\"", ssh_client::ps_escape(&log_path)),
@@ -1093,7 +1420,8 @@ async fn start_log_stream(
 
     // Elevate log streaming on a non-root Unix login. Windows has no sudo
     // model, so never elevate there.
-    let elevate = !is_root && remote_os != ssh_client::RemoteOs::Windows;
+    let mut elevate = !is_root && remote_os != ssh_client::RemoteOs::Windows;
+    let docker_stream = log_path.starts_with("__docker__:") || log_path.starts_with("__compose__:");
 
     // A caller that names no host streams from the session's own.
     let (conn, sudo_pw) = if ip.is_empty() && profile_id.is_none() {
@@ -1129,6 +1457,7 @@ async fn start_log_stream(
                 jump: dial_jump,
                 remote_os: None,
                 sudo_password: None,
+                profile_id: None,
             };
             Ok((dial, sudo_pw))
         })?;
@@ -1151,6 +1480,13 @@ async fn start_log_stream(
         };
         (conn, sudo_pw)
     };
+
+    // Docker needs root only when the login user is outside the `docker`
+    // group. Elevating regardless would ask sudo of someone who needs none of
+    // it, and fail outright where sudo wants a password nobody stored.
+    if elevate && docker_stream {
+        elevate = docker_needs_sudo(&conn).await;
+    }
 
     // Drop the registry entry once the stream ends. A stream that ends on its
     // own — rotated file, removed path, a container that exits — only flips a
@@ -1259,6 +1595,7 @@ async fn create_tunnel(
             jump: dial_jump,
             remote_os: None,
             sudo_password: None,
+            profile_id: None,
         })
     })?;
 
@@ -1701,6 +2038,7 @@ fn main() {
             resize_terminal,
             exec_ssh_command,
             exec_ssh_command_sudo,
+            resolve_sudo_request,
             get_connection_latency,
             // Profiles
             save_profile,
@@ -1762,6 +2100,24 @@ fn main() {
             get_package_updates,
             perform_package_upgrade,
             get_standard_metrics,
+            list_processes,
+            kill_process,
+            list_listening_ports,
+            firewall_detect,
+            firewall_status,
+            firewall_toggle,
+            firewall_add_rule,
+            firewall_delete_rule,
+            firewall_install,
+            services_detect,
+            services_list,
+            service_action,
+            service_detail,
+            service_logs,
+            docker_stats,
+            docker_inspect,
+            compose_list,
+            compose_action,
             // Log Streaming
             start_log_stream,
             stop_log_stream,

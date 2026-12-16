@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { PackageOpen, DownloadCloud, CheckCircle2, AlertCircle, RefreshCw, TerminalSquare, X } from "lucide-react";
 import { MAIN_SESSION_ID } from "../../utils/terminal";
+import { formatRemoteError } from "../../utils/errors";
 import "./PackageManager.css";
 
 export default function PackageManager() {
@@ -31,7 +32,7 @@ export default function PackageManager() {
             setManagerInfo(meta);
 
             if (!meta.has_manager) {
-                setError("No supported package manager detected on this OS. This feature supports Debian (APT), RHEL/CentOS (YUM/DNF), and Arch (Pacman).");
+                setError("No supported package manager detected on this OS. This feature supports Debian (APT), RHEL/Fedora (DNF/YUM), openSUSE (Zypper), Alpine (APK) and Arch (Pacman).");
                 setLoading(false);
                 return;
             }
@@ -42,11 +43,11 @@ export default function PackageManager() {
             const updates = await invoke("get_package_updates", { sessionId: MAIN_SESSION_ID });
 
             setPackages(updates);
-            setStatusText(updates.length > 0 ? `${updates.length} packages can be upgraded via ${meta.manager}.` : "System is fully up to date! 🎉");
+            setStatusText(updates.length > 0 ? `${updates.length} packages can be upgraded via ${meta.manager}.` : "System is fully up to date.");
             setHasChecked(true);
 
         } catch (err) {
-            setError(err.toString());
+            setError(formatRemoteError(err, "Checking for updates"));
             setStatusText("Failed to check for updates.");
         } finally {
             setLoading(false);
@@ -66,7 +67,9 @@ export default function PackageManager() {
     }, [updateLog]);
 
     const performUpgrade = async () => {
-        if (!confirm(`This will perform a system upgrade using ${managerInfo.manager}. Do you want to proceed?`)) return;
+        // Where the upgrade runs as root the backend asks; Homebrew and winget do
+        // not, so they are confirmed here.
+        if (!managerInfo.needs_root && !confirm(`This will perform a system upgrade using ${managerInfo.manager}. Do you want to proceed?`)) return;
 
         setIsUpdating(true);
         setUpdateLog(`> Executing upgrade via ${managerInfo.manager}...\n\n`);
@@ -78,13 +81,13 @@ export default function PackageManager() {
                 sessionId: MAIN_SESSION_ID
             });
 
-            setUpdateLog(prev => prev + "\n" + result + "\n\n> Upgrade completed successfully 🎉");
+            setUpdateLog(prev => prev + "\n" + result + "\n\n> Upgrade completed successfully");
 
             // Refresh list behind the scenes
             await fetchUpdates();
 
         } catch (err) {
-            setUpdateLog(prev => prev + "\n" + "ERROR OCCURRED:\n" + err);
+            setUpdateLog(prev => prev + "\n" + formatRemoteError(err, "The upgrade"));
         }
     };
 

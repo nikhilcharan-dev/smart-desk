@@ -18,12 +18,12 @@ export default function SSHKeys() {
         try {
             // First ensure the file exists so cat doesn't fail catastrophically
             await invoke("exec_ssh_command", {
-                sessionId: MAIN_SESSION_ID,
+                sessionId: MAIN_SESSION_ID, readOnly: true,
                 command: "touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
             });
 
             const rawKeys = await invoke("exec_ssh_command", {
-                sessionId: MAIN_SESSION_ID,
+                sessionId: MAIN_SESSION_ID, readOnly: true,
                 command: "cat ~/.ssh/authorized_keys"
             });
 

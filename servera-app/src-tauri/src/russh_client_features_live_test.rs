@@ -43,6 +43,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
 use tauri::{Listener, Manager};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1126,17 +1127,71 @@ async fn commands(app: &AppHandle, work: &str, local: &Path) {
     crate::send_ssh_input(st(), main.into(), "echo CMD_$((6*7))\n".into()).unwrap();
     main_out.until_text("CMD_42").await;
     crate::resize_terminal(st(), main.into(), 100, 30).unwrap();
-    assert_eq!(ok("exec", crate::exec_ssh_command(st(), main.into(), "whoami".into())).await.trim(), "testuser");
+    assert_eq!(ok("exec", crate::exec_ssh_command(st(), main.into(), "whoami".into(), None)).await.trim(), "testuser");
+    // The sudo dialog, answered from here the way the UI would: each request
+    // takes the next queued answer, and "no" once the queue is empty.
+    let answers: Arc<StdMutex<VecDeque<(bool, Option<String>)>>> = Arc::default();
+    let dialogs: Arc<StdMutex<Vec<serde_json::Value>>> = Arc::default();
+    let listener = {
+        let (app_in, answers, dialogs) = (app.clone(), answers.clone(), dialogs.clone());
+        app.listen("sudo-request", move |e| {
+            let request: serde_json::Value = serde_json::from_str(e.payload()).unwrap();
+            let id = request["request_id"].as_str().unwrap().to_string();
+            dialogs.lock().unwrap().push(request);
+            let (approved, password) = answers.lock().unwrap().pop_front().unwrap_or((false, None));
+            crate::resolve_sudo_request(app_in.state::<crate::AppState>(), id, approved, password, false);
+        })
+    };
     assert_eq!(
-        err("sudo exec, no password", crate::exec_ssh_command_sudo(st(), main.into(), "whoami".into())).await,
+        err("sudo exec, no password", crate::exec_ssh_command_sudo(st(), main.into(), "whoami".into(), Some(true))).await,
         SUDO_PASSWORD_REQUIRED
     );
+    {
+        let asked = || dialogs.lock().unwrap().len();
+        let last = |key: &str| dialogs.lock().unwrap().last().unwrap()[key].clone();
+        let marker = "/opt/servera-live-w/gate";
+        let touch = format!("touch {marker}");
+        let exists = || sh_status(TEST, None, &format!("test -e {marker}")).0;
+        // The read above asked for the password only, and was dismissed.
+        assert_eq!((asked(), last("confirm"), last("needs_password")), (1, false.into(), true.into()));
+
+        // A change that is declined never runs.
+        let e = err("declined", crate::exec_ssh_command_sudo(st(), main.into(), touch.clone(), None)).await;
+        assert!(e.starts_with(crate::sudo_gate::SUDO_CANCELLED), "{e}");
+        assert!(!exists(), "a declined command must not run");
+        assert_eq!((last("confirm"), last("needs_password")), (true.into(), true.into()));
+
+        // Approved with a wrong password: asked again, then it runs.
+        answers.lock().unwrap().extend([(true, Some("wrong".to_string())), (true, Some("testpass".to_string()))]);
+        ok("approved", crate::exec_ssh_command_sudo(st(), main.into(), touch.clone(), None)).await;
+        assert!(exists(), "the approved command ran");
+        assert_eq!((last("confirm"), last("wrong_password")), (false.into(), true.into()));
+
+        // The password is kept for the session: the next change only confirms,
+        // and a read asks nothing at all.
+        let before = asked();
+        answers.lock().unwrap().push_back((true, None));
+        ok("remove", crate::exec_ssh_command_sudo(st(), main.into(), format!("rm {marker}"), None)).await;
+        assert_eq!((asked() - before, last("confirm"), last("needs_password")), (1, true.into(), false.into()));
+        let who = ok("read", crate::exec_ssh_command_sudo(st(), main.into(), "whoami".into(), Some(true))).await;
+        assert_eq!((who.trim(), asked() - before), ("root", 1));
+
+        // The auto path confirms too, only when it actually has to escalate.
+        let before = asked();
+        ok("plain change", crate::exec_ssh_command(st(), main.into(), "true".into(), None)).await;
+        assert_eq!(asked(), before, "no root needed, no dialog");
+        let e = err("escalating", crate::exec_ssh_command(st(), main.into(), touch.clone(), None)).await;
+        assert!(e.starts_with(crate::sudo_gate::SUDO_CANCELLED), "{e}");
+        assert!(!exists());
+        app.unlisten(listener);
+        println!("[cmd] sudo dialog: declined commands did not run; wrong password re-asked; reads never confirmed");
+    }
     let latency = ok("latency", crate::get_connection_latency(st(), main.into())).await;
     assert!(latency.is_some(), "a primary connection has a latency channel");
     let meta = ok("metadata", crate::get_system_metadata(st(), main.into())).await;
     let metrics = ok("metrics", crate::get_standard_metrics(st(), main.into())).await;
     println!("[cmd] session: fingerprint {}, latency {:?} ms, package manager {}, metrics {}", short_fp(&fingerprint), latency, meta["manager"], serde_json::to_string(&metrics).unwrap_or_default());
-    assert_eq!(err("unknown session", crate::exec_ssh_command(st(), "nope".into(), "id".into())).await, "No exec session found");
+    assert_eq!(err("unknown session", crate::exec_ssh_command(st(), "nope".into(), "id".into(), None)).await, "No exec session found");
 
     // SFTP commands over that session.
     let dir = format!("{work}/cmd");
@@ -1187,7 +1242,7 @@ async fn commands(app: &AppHandle, work: &str, local: &Path) {
     eventually("the pane's shell is running", 10, || shells() == shells0 + 1).await;
     crate::close_ssh_session(st(), "cmd-pane".into());
     eventually("closing the pane ends its shell on the server", 10, || shells() == shells0).await;
-    assert_eq!(ok("exec after pane closed", crate::exec_ssh_command(st(), main.into(), "echo alive".into())).await.trim(), "alive");
+    assert_eq!(ok("exec after pane closed", crate::exec_ssh_command(st(), main.into(), "echo alive".into(), None)).await.trim(), "alive");
     println!("[cmd] split pane: shares the connection, output separate, closing it ends its remote shell, host unaffected");
 
     // Tunnels: reuse the session's connection, or dial one that the tunnel owns.
@@ -1229,7 +1284,7 @@ async fn commands(app: &AppHandle, work: &str, local: &Path) {
     .await;
     assert!(st().log_streams.lock().unwrap().contains_key("cmd-ls"));
     tap.until_text("seed").await;
-    ok("append", crate::exec_ssh_command(st(), main.into(), format!("echo more >> {log}"))).await;
+    ok("append", crate::exec_ssh_command(st(), main.into(), format!("echo more >> {log}"), None)).await;
     tap.until_text("more").await;
     let tails = || sh(TEST, None, "ps -eo args | grep -c '[t]ail -f'").parse::<usize>().unwrap_or(0);
     assert!(tails() >= 1);
@@ -1278,7 +1333,7 @@ async fn commands(app: &AppHandle, work: &str, local: &Path) {
     ProfileManager::new(app).save(vec![profile.clone()]).unwrap();
     let prof_fp = ok("connect_to_profile", crate::connect_to_profile(app.clone(), st(), profile.id.clone(), "cmd-prof".into(), None)).await;
     assert_eq!(prof_fp, fingerprint);
-    assert_eq!(ok("exec on profile", crate::exec_ssh_command(st(), "cmd-prof".into(), "whoami".into())).await.trim(), "testuser");
+    assert_eq!(ok("exec on profile", crate::exec_ssh_command(st(), "cmd-prof".into(), "whoami".into(), None)).await.trim(), "testuser");
     let remembered = ProfileManager::new(app).load().unwrap().remove(0).remote_os;
     assert!(remembered.is_some(), "the detected OS is written back to the profile");
     assert!(!st().auto_trust_sessions.lock().unwrap().contains("cmd-prof"), "the auto-trust flag is cleared after the dial");
@@ -1316,7 +1371,7 @@ async fn commands(app: &AppHandle, work: &str, local: &Path) {
             && st().russh_tunnels.lock().unwrap().is_empty()
             && st().russh_ptys.lock().unwrap().is_empty()
     );
-    assert_eq!(err("exec after logout", crate::exec_ssh_command(st(), main.into(), "id".into())).await, "No exec session found");
+    assert_eq!(err("exec after logout", crate::exec_ssh_command(st(), main.into(), "id".into(), None)).await, "No exec session found");
     let port = t.local_port;
     eventually("the logout closed the tunnel", 10, || std::net::TcpStream::connect(("127.0.0.1", port)).is_err()).await;
     eventually("the logout ended the remote tail", 10, || tails() == 0).await;

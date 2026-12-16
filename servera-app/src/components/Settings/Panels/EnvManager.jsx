@@ -21,7 +21,7 @@ export default function EnvManager() {
         try {
             // Getting a clean list of environment variables
             const rawEnv = await invoke("exec_ssh_command", {
-                sessionId: MAIN_SESSION_ID,
+                sessionId: MAIN_SESSION_ID, readOnly: true,
                 command: "printenv"
             });
 

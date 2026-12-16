@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, lazy, Suspense } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { MAIN_SESSION_ID } from "../../utils/terminal";
 import { formatRemoteError } from "../../utils/errors";
@@ -6,7 +6,8 @@ import GenericFileTree from "./GenericFileTree";
 import TransferProgress from "./TransferProgress";
 import TransferManager from "./TransferManager";
 import { TransferProvider, useTransfers } from "./TransferContext";
-import FileEditor from "./FileEditor";
+// Monaco is large; the editor chunk is fetched the first time a file is opened.
+const FileEditor = lazy(() => import("./FileEditor"));
 import "./FileExplorer.css";
 
 const FALLBACK_LOCAL_PATH = "DRIVES";
@@ -195,12 +196,14 @@ function FileExplorerLayoutInner({ profileId }) {
             </div>
 
             {editingFile && (
-                <FileEditor
-                    file={editingFile.file}
-                    mode={editingFile.mode}
-                    onClose={() => setEditingFile(null)}
-                    onSaveSuccess={handleSaveSuccess}
-                />
+                <Suspense fallback={null}>
+                    <FileEditor
+                        file={editingFile.file}
+                        mode={editingFile.mode}
+                        onClose={() => setEditingFile(null)}
+                        onSaveSuccess={handleSaveSuccess}
+                    />
+                </Suspense>
             )}
 
             <TransferProgress />

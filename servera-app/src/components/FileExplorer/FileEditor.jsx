@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
+import "./monacoSetup";
 import Editor from "@monaco-editor/react";
 import { X, Save, FileText, AlertTriangle } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";

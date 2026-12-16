@@ -567,14 +567,14 @@ export default function SmartTerminal({
 
             try {
                 const result = await invoke("exec_ssh_command", {
-                    sessionId: MAIN_SESSION_ID,
+                    sessionId: MAIN_SESSION_ID, readOnly: true,
                     command: `cat ${rcFile} 2>/dev/null`,
                 });
                 const trimmed = result.trim();
                 if (trimmed !== "" && /^\d+$/.test(trimmed)) {
                     // Clean up temp file in background
                     invoke("exec_ssh_command", {
-                        sessionId: MAIN_SESSION_ID,
+                        sessionId: MAIN_SESSION_ID, readOnly: true,
                         command: `rm -f ${rcFile}`,
                     }).catch(() => { });
                     return { code: parseInt(trimmed, 10), timedOut: false };
@@ -593,7 +593,7 @@ export default function SmartTerminal({
 
         // Stalled or cancelled
         invoke("exec_ssh_command", {
-            sessionId: MAIN_SESSION_ID,
+            sessionId: MAIN_SESSION_ID, readOnly: true,
             command: `rm -f ${rcFile}`,
         }).catch(() => { });
         return { code: -1, timedOut: true };
@@ -968,7 +968,7 @@ export default function SmartTerminal({
 
             let remotePath = "~";
             try {
-                const pwdOut = await invoke("exec_ssh_command", { sessionId: MAIN_SESSION_ID, command: "pwd" });
+                const pwdOut = await invoke("exec_ssh_command", { sessionId: MAIN_SESSION_ID, readOnly: true, command: "pwd" });
                 const trimmed = String(pwdOut || "").trim();
                 if (trimmed) remotePath = trimmed;
             } catch { /* fall back to home dir */ }

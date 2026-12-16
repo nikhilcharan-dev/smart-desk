@@ -3,23 +3,28 @@ import { invoke } from "@tauri-apps/api/core";
 import { Shield, ShieldAlert, ShieldCheck, Plus, Trash2, RefreshCw, AlertCircle, Info, Download } from "lucide-react";
 import { MAIN_SESSION_ID } from "../../utils/terminal";
 import { formatRemoteError } from "../../utils/errors";
-import "./UFWManager.css";
+import "./FirewallManager.css";
 
-// Every ufw operation needs root, so these go through the backend's always-
-// elevate command: `sudo -n` first, then the profile's stored sudo password.
-// The commands themselves carry no `sudo` prefix — a literal `sudo ufw …` sent
-// down the plain channel just fails with "no tty present" on any host whose
-// sudo asks for a password, which is what made this panel unusable there.
-const runElevated = (command) =>
-    invoke("exec_ssh_command_sudo", { sessionId: MAIN_SESSION_ID, command });
+// One panel for both firewalls the app can manage. Which one the host runs
+// (ufw, or firewalld on RHEL/Fedora/openSUSE) is detected by the backend, and
+// everything else - building the commands, validating the port or service,
+// parsing the output - lives in `os_support::firewall`. Every operation there
+// runs through the always-elevate sudo path, so the commands carry no `sudo`.
+const BACKEND_LABEL = { ufw: "UFW", firewalld: "firewalld" };
 
-export default function UFWManager() {
+const call = (command, args = {}) =>
+    invoke(command, { sessionId: MAIN_SESSION_ID, ...args });
+
+export default function FirewallManager() {
+    const [backend, setBackend] = useState(null); // 'ufw' | 'firewalld' | null
+    const [installPkg, setInstallPkg] = useState(null);
+    const [zone, setZone] = useState(null);
     const [status, setStatus] = useState("checking"); // 'active' | 'inactive' | 'checking' | 'error'
     const [rules, setRules] = useState([]);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState(null);
     const [isAdding, setIsAdding] = useState(false);
-    const [missingUfw, setMissingUfw] = useState(false);
+    const [missingFirewall, setMissingFirewall] = useState(false);
     const [installing, setInstalling] = useState(false);
 
     // New rule state
@@ -27,71 +32,30 @@ export default function UFWManager() {
     const [newProto, setNewProto] = useState("tcp");
     const [newAction, setNewAction] = useState("allow");
 
-    const fetchUfw = async () => {
+    const label = BACKEND_LABEL[backend] || "Firewall";
+
+    const readStatus = async (b) => {
+        const st = await call("firewall_status", { backend: b });
+        setStatus(st.active ? "active" : "inactive");
+        setZone(st.zone);
+        setRules(st.rules);
+    };
+
+    const fetchFirewall = async () => {
         setLoading(true);
         setError(null);
         try {
-            // First check if ufw is installed and we have sudo
-            const hasUfw = await invoke("exec_ssh_command", {
-                sessionId: MAIN_SESSION_ID,
-                command: "command -v ufw || echo 'missing'"
-            });
-
-            if (hasUfw.trim() === 'missing') {
-                setMissingUfw(true);
+            const info = await call("firewall_detect");
+            if (!info.backend) {
+                setBackend(null);
+                setInstallPkg(info.install_package);
+                setMissingFirewall(true);
                 setStatus("error");
-                setLoading(false);
                 return;
             }
-            setMissingUfw(false);
-
-            // Get status and numbered rules
-            const rawOutput = await runElevated("ufw status numbered");
-
-            if (rawOutput.includes("inactive")) {
-                setStatus("inactive");
-                setRules([]);
-            } else if (rawOutput.includes("Status: active")) {
-                setStatus("active");
-
-                // Parse the numbered rules table
-                // Example Output:
-                // Status: active
-                //
-                //      To                         Action      From
-                //      --                         ------      ----
-                // [ 1] 22/tcp                     ALLOW IN    Anywhere
-                // [ 2] 80/tcp                     ALLOW IN    Anywhere
-
-                const lines = rawOutput.split('\n');
-                const parsedRules = [];
-
-                let inTable = false;
-                for (const line of lines) {
-                    if (line.includes('--')) {
-                        inTable = true;
-                        continue;
-                    }
-                    if (inTable && line.match(/^\[\s*\d+\]/)) {
-                        // regex to extract: [ ID] TARGET ACTION FROM
-                        const match = line.match(/^\[\s*(\d+)\]\s+(.*?)\s+(ALLOW IN|DENY IN|REJECT IN|ALLOW OUT|DENY OUT)\s+(.*)$/i) ||
-                            line.match(/^\[\s*(\d+)\]\s+(.*?)\s+(ALLOW|DENY|REJECT)\s+(.*)$/i);
-
-                        if (match) {
-                            parsedRules.push({
-                                id: parseInt(match[1]),
-                                target: match[2].trim(),
-                                action: match[3].trim(),
-                                from: match[4].trim(),
-                                raw: line
-                            });
-                        }
-                    }
-                }
-                setRules(parsedRules);
-            } else {
-                throw new Error(`Unexpected output from ufw: ${rawOutput.trim().slice(0, 200)}`);
-            }
+            setMissingFirewall(false);
+            setBackend(info.backend);
+            await readStatus(info.backend);
         } catch (err) {
             setError(formatRemoteError(err, "Reading the firewall status"));
             setStatus("error");
@@ -101,105 +65,100 @@ export default function UFWManager() {
     };
 
     useEffect(() => {
-        fetchUfw();
+        fetchFirewall();
     }, []);
 
-    const toggleUfw = async () => {
-        if (!confirm(`Are you sure you want to ${status === 'active' ? 'disable' : 'enable'} the firewall? Disabling it may expose all ports. Enabling it without an SSH allow rule WILL lock you out.`)) {
-            return;
-        }
-
+    // Runs a mutation, then re-reads the status; the busy flag stays up for
+    // the whole round trip so the buttons cannot be double-fired.
+    const mutate = async (what, fn) => {
         setLoading(true);
+        setError(null);
         try {
-            await runElevated(status === 'active' ? 'ufw disable' : 'ufw --force enable');
-            setTimeout(fetchUfw, 1000);
+            await fn();
+            await readStatus(backend);
         } catch (err) {
-            setError(formatRemoteError(err, `${status === 'active' ? 'Disabling' : 'Enabling'} the firewall`));
+            setError(formatRemoteError(err, what));
+        } finally {
             setLoading(false);
         }
     };
 
-    const handleInstallUfw = async () => {
+    const toggleFirewall = async () => {
+        const enabling = status !== 'active';
+        await mutate(`${enabling ? 'Enabling' : 'Disabling'} the firewall`, () =>
+            call("firewall_toggle", { backend, enable: enabling }));
+    };
+
+    const handleInstall = async () => {
         setInstalling(true);
         setError(null);
         try {
-            await runElevated("apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y ufw");
-            setTimeout(fetchUfw, 2000);
+            await call("firewall_install");
+            await fetchFirewall();
         } catch (err) {
-            setError(formatRemoteError(err, "Installing ufw"));
+            setError(formatRemoteError(err, `Installing ${installPkg || "the firewall"}`));
+        } finally {
             setInstalling(false);
         }
     };
 
     const handleAddRule = async () => {
         if (!newPort) return;
-        setLoading(true);
-        try {
-            const ruleTarget = newProto === 'any' ? newPort : `${newPort}/${newProto}`;
-            await runElevated(`ufw ${newAction} ${ruleTarget}`);
+        await mutate(`Adding the ${newAction} rule`, async () => {
+            await call("firewall_add_rule", { backend, action: newAction, target: newPort, proto: newProto });
             setIsAdding(false);
             setNewPort("");
-            setTimeout(fetchUfw, 1000);
-        } catch (err) {
-            setError(formatRemoteError(err, `Adding the ${newAction} rule`));
-            setLoading(false);
-        }
+        });
     };
 
-    const handleDeleteRule = async (id, target) => {
-        if (!confirm(`Delete Rule [${id}] for ${target}?`)) return;
-        setLoading(true);
-        try {
-            // Using --force to bypass confirmation prompt of ufw delete
-            await runElevated(`ufw --force delete ${id}`);
-            setTimeout(fetchUfw, 1000);
-        } catch (err) {
-            setError(formatRemoteError(err, `Deleting rule [${id}]`));
-            setLoading(false);
-        }
+    const handleDeleteRule = async (rule) => {
+        await mutate(`Deleting the rule for ${rule.target}`, () =>
+            call("firewall_delete_rule", { backend, id: rule.id }));
     };
 
     return (
-        <div className="ufw-container">
+        <div className="fw-container">
             <div className="um-header">
                 <div>
-                    <h2>Firewall Manager (UFW)</h2>
-                    <p className="um-subtitle">Secure your server gracefully</p>
+                    <h2>Firewall Manager{backend ? ` (${label})` : ""}</h2>
+                    <p className="um-subtitle">{zone ? `Default zone: ${zone}` : "Secure your server gracefully"}</p>
                 </div>
                 <div style={{ display: 'flex', gap: '8px' }}>
                     {status !== 'error' && status !== 'checking' && (
                         <button
                             className={`um-action-btn ${status === 'active' ? 'danger' : 'success'}`}
-                            onClick={toggleUfw}
+                            onClick={toggleFirewall}
                             disabled={loading}
                         >
                             {status === 'active' ? <ShieldAlert size={14} /> : <ShieldCheck size={14} />}
-                            {status === 'active' ? 'Disable UFW' : 'Enable UFW'}
+                            {status === 'active' ? `Disable ${label}` : `Enable ${label}`}
                         </button>
                     )}
-                    <button className="um-action-btn" onClick={fetchUfw} disabled={loading}>
+                    <button className="um-action-btn" onClick={fetchFirewall} disabled={loading}>
                         <RefreshCw size={14} className={loading && !isAdding ? "animate-spin" : ""} />
                         Refresh
                     </button>
                 </div>
             </div>
 
-            {error && !missingUfw && (
+            {error && !missingFirewall && (
                 <div className="um-alert error">
                     <AlertCircle size={16} />
                     <span>{error}</span>
                 </div>
             )}
 
-            {missingUfw ? (
+            {missingFirewall ? (
                 <div className="um-status-card" data-status="error">
                     <div className="um-status-icon" style={{ color: '#ef4444' }}>
                         <ShieldAlert size={28} />
                     </div>
                     <div className="um-status-text" style={{ flex: 1 }}>
-                        <h3 style={{ color: '#ef4444' }}>UFW Not Installed</h3>
-                        <p>UFW (Uncomplicated Firewall) is missing from the remote host.</p>
+                        <h3 style={{ color: '#ef4444' }}>No Firewall Installed</h3>
+                        <p>{installPkg ? `Neither ufw nor firewalld was found on the remote host. ${BACKEND_LABEL[installPkg]} is the usual choice for this distribution.` : "No supported firewall (ufw or firewalld) was found, and no supported package manager to install one with."}</p>
+                        {error && <p style={{ color: '#ef4444' }}>{error}</p>}
 
+                        {installPkg && (
                         <button
                             style={{
                                 marginTop: '16px',
@@ -215,15 +174,16 @@ export default function UFWManager() {
                                 fontSize: '12px',
                                 fontWeight: 600
                             }}
-                            onClick={handleInstallUfw}
+                            onClick={handleInstall}
                             disabled={installing}
                         >
                             {installing ? (
                                 <><RefreshCw size={14} className="animate-spin" /> Installing... (This may take a minute)</>
                             ) : (
-                                <><Download size={14} /> 1-Click Install UFW</>
+                                <><Download size={14} /> 1-Click Install {BACKEND_LABEL[installPkg]}</>
                             )}
                         </button>
+                        )}
                     </div>
                 </div>
             ) : (
@@ -260,7 +220,7 @@ export default function UFWManager() {
                                     </select>
                                 </div>
                                 <div className="um-input-group" style={{ flex: 2 }}>
-                                    <label>Port or Service (e.g., 8080, http, OpenSSH)</label>
+                                    <label>Port, range or service (e.g., 8080, 8000-8100, http)</label>
                                     <input
                                         className="um-input"
                                         type="text"
@@ -305,7 +265,7 @@ export default function UFWManager() {
                                 <tbody>
                                     {rules.map(rule => (
                                         <tr key={rule.id}>
-                                            <td className="um-mono" style={{ color: '#6b7280' }}>[{rule.id}]</td>
+                                            <td className="um-mono" style={{ color: '#6b7280' }}>{/^\d+$/.test(rule.id) ? `[${rule.id}]` : '-'}</td>
                                             <td className="um-mono" style={{ color: '#e5e7eb', fontWeight: 600 }}>{rule.target}</td>
                                             <td>
                                                 <span className={`um-badge ${rule.action.includes('ALLOW') ? 'allow' : 'deny'}`}>
@@ -314,7 +274,7 @@ export default function UFWManager() {
                                             </td>
                                             <td style={{ color: '#9ca3af' }}>{rule.from}</td>
                                             <td style={{ textAlign: 'right' }}>
-                                                <button className="um-icon-btn danger" title="Delete Rule" onClick={() => handleDeleteRule(rule.id, rule.target)}>
+                                                <button className="um-icon-btn danger" title="Delete Rule" onClick={() => handleDeleteRule(rule)}>
                                                     <Trash2 size={14} />
                                                 </button>
                                             </td>
