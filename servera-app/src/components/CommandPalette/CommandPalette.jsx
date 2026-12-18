@@ -2,8 +2,7 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import {
     LayoutDashboard, FolderOpen, Terminal, Monitor,
     Settings, LogOut, Cpu, Network, ScrollText, Code2, Command,
-    Box, Shield, PackageOpen, ShieldCheck, ArrowRightLeft, Zap, BookOpen, KeyRound, ServerCog
-} from 'lucide-react';
+    Box, Shield, PackageOpen, ShieldCheck, ArrowRightLeft, Zap, BookOpen, KeyRound, ServerCog, Rocket } from 'lucide-react';
 import { VAULT_SHORTCUT } from '../../utils/shortcuts';
 import './CommandPalette.css';
 
@@ -19,6 +18,7 @@ const ACTIONS = [
     { id: 'nav-ports', name: 'Port Scanner', desc: 'Discover open ports', icon: Network, group: 'Navigate', action: 'setView', value: 'ports' },
     { id: 'nav-logs', name: 'Log Viewer', desc: 'Stream logs with tail -f', icon: ScrollText, group: 'Navigate', action: 'setView', value: 'logs' },
     { id: 'nav-snippets', name: 'Snippets', desc: 'Saved command snippets', icon: Code2, group: 'Navigate', action: 'setView', value: 'snippets' },
+    { id: 'nav-deployments', name: 'Deployments', desc: 'Deploy and control MERN apps on the server', icon: Rocket, group: 'Navigate', action: 'setView', value: 'deployments', keywords: 'deploy mern pm2 nginx vercel render env app' },
     { id: 'nav-docker', name: 'Docker Manager', desc: 'Containers, compose stacks & logs', icon: Box, group: 'Navigate', action: 'setView', value: 'docker' },
     { id: 'nav-tunnels', name: 'SSH Tunnels', desc: 'Port forwards (-L) & SOCKS proxy (-D)', icon: ArrowRightLeft, group: 'Navigate', action: 'setView', value: 'tunnels' },
     { id: 'nav-fleet', name: 'Fleet Runner', desc: 'Run commands across multiple servers', icon: Zap, group: 'Navigate', action: 'setView', value: 'fleet', keywords: 'cluster ssh parallel orchestration multi' },

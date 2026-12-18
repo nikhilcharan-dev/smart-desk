@@ -1,7 +1,7 @@
 import {
     LayoutDashboard, FolderOpen, Terminal as TerminalIcon, Monitor,
     Cpu, Network, ScrollText, Code2, Box, Shield, PackageOpen, ShieldCheck,
-    ArrowRightLeft, Zap, BookOpen, Cloud, KeyRound, ServerCog
+    ArrowRightLeft, Zap, BookOpen, Cloud, KeyRound, ServerCog, Rocket
 } from "lucide-react";
 
 export const DEFAULT_SIDEBAR_ITEMS = [
@@ -11,6 +11,7 @@ export const DEFAULT_SIDEBAR_ITEMS = [
     { id: 'cloudbrowser', label: 'Cloud Browser', icon: Cloud },
     { id: 'termhub', label: 'TermHub', icon: Monitor },
     { id: 'vault', label: 'Secrets Vault', icon: KeyRound },
+    { id: 'deployments', label: 'Deployments', icon: Rocket },
     { id: 'processes', label: 'Process Manager', icon: Cpu },
     { id: 'services', label: 'Service Manager', icon: ServerCog },
     { id: 'ports', label: 'Port Scanner', icon: Network },

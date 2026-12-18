@@ -14,6 +14,7 @@ mod vault;
 mod russh_client;
 mod russh_tunnel;
 mod sudo_gate;
+mod deploy_commands;
 
 use ai_config::{AiConfig, AiConfigManager};
 use profile_manager::{Profile, ProfileManager};
@@ -1417,6 +1418,12 @@ async fn start_log_stream(
         docker::container_follow_cmd(container)?
     } else if let Some(project) = log_path.strip_prefix("__compose__:") {
         docker::compose_follow_cmd(project)?
+    } else if let Some(spec) = log_path.strip_prefix("__pm2__:") {
+        // `<user>|<process>`; an empty user is the login user's own PM2.
+        let (user, name) = spec.split_once('|').unwrap_or(("", spec));
+        os_support::deploy::control::pm2_follow_cmd(name, user)?
+    } else if let Some(app) = log_path.strip_prefix("__deploy__:") {
+        os_support::deploy::control::deploy_follow_cmd(app)?
     } else {
         match remote_os {
             ssh_client::RemoteOs::Windows => format!("powershell -NoProfile -Command \"Get-Content -Path {} -Wait -Tail 20\"", ssh_client::ps_escape(&log_path)),
@@ -1427,6 +1434,11 @@ async fn start_log_stream(
     // Elevate log streaming on a non-root Unix login. Windows has no sudo
     // model, so never elevate there.
     let mut elevate = !is_root && remote_os != ssh_client::RemoteOs::Windows;
+    // The login user's own PM2 and deploy logs must stay theirs: elevating
+    // would ask for a password and talk to root's PM2 instead.
+    if log_path.starts_with("__deploy__:") || log_path.starts_with("__pm2__:|") {
+        elevate = false;
+    }
     let docker_stream = log_path.starts_with("__docker__:") || log_path.starts_with("__compose__:");
 
     // A caller that names no host streams from the session's own.
@@ -2124,6 +2136,25 @@ fn main() {
             docker_inspect,
             compose_list,
             compose_action,
+            // Deployments
+            deploy_commands::apps_scan,
+            deploy_commands::app_control,
+            deploy_commands::app_adopt,
+            deploy_commands::app_update,
+            deploy_commands::app_env_write,
+            deploy_commands::app_remove,
+            deploy_commands::deploy_preflight,
+            deploy_commands::deploy_setup_server,
+            deploy_commands::deploy_key,
+            deploy_commands::deploy_analyze,
+            deploy_commands::deploy_config,
+            deploy_commands::deploy_start,
+            deploy_commands::deploy_status,
+            deploy_commands::deploy_rollback,
+            deploy_commands::deploy_publish,
+            deploy_commands::deploy_ssl,
+            deploy_commands::deploy_mongo,
+            deploy_commands::deploy_autodeploy,
             // Log Streaming
             start_log_stream,
             stop_log_stream,

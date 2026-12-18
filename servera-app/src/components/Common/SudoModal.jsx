@@ -49,7 +49,7 @@ const SudoModal = () => {
             <Modal
                 isOpen
                 type="custom"
-                title={confirm ? 'Run as root?' : 'Sudo password required'}
+                title={!confirm ? 'Sudo password required' : request.as_root === false ? 'Go ahead?' : 'Run as root?'}
                 // A stray click outside must not decide either way.
                 onCancel={() => {}}
                 onConfirm={() => respond(true)}

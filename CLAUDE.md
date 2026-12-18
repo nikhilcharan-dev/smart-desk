@@ -75,6 +75,7 @@ npm run format               # Biome auto-format
 - `sudo_gate.rs` — the confirm / sudo-password dialog every privileged change waits on. `exec_command_sudo` / `_auto` are confirmed by the user before running as root; anything that only reads must use the `_read` variant (from the UI: `readOnly: true` on `exec_ssh_command`/`_sudo`), or panels and pollers will raise dialogs
 - `ssh_config/`, `vscode_remote.rs`, `os_support/` — `~/.ssh/config` import, VS Code Remote launch, per-OS commands and parsers (metrics, package managers incl. apt/dnf/zypper/apk/pacman/brew/winget, `processes`, `ports`, `firewall` for ufw/firewalld, `services` for systemd/launchd/Windows services, `docker` for stats, inspect and Compose stacks)
 - Credentials stored via OS keyring (`keyring` crate)
+- `deploy_commands.rs` + `os_support/deploy/` — the Deployments view: finds MERN apps on the server, controls them, and deploys from git into `/srv/servera/apps/<name>/` (releases, PM2, nginx, certbot). Its shell scripts are in `os_support/deploy/scripts/`. App operations run as the login user; only server setup, nginx, certbot and other accounts' PM2 use root. PM2 and Docker env values are never sent to the UI
 
 **Connections are per session id, not global.** `AppState.conns` maps a session id to one
 `RusshExecConn` (one russh connection), and `russh_ptys` maps a terminal id to its PTY. The PTY,
@@ -109,13 +110,15 @@ connection, so nothing queues behind a lock. Things that follow from that and ar
 - **Bundle targets**: Windows (NSIS), Linux (DEB + AppImage). macOS builds configured but no DMG target in current config.
 - **App identifier**: `com.servera.smartdesk`
 - **Tests**: the Rust backend has `#[cfg(test)]` unit tests — run them with `cargo test`
-  from `servera-app/src-tauri` (102 as of Dec 2026, in `known_hosts`, `os_support`, `russh_client`,
+  from `servera-app/src-tauri` (123 as of Dec 2026, in `known_hosts`, `os_support`, `russh_client`,
   `russh_tunnel`, `ssh_client` and `wireguard`). `cargo test --lib` fails: the crate is a
   binary, so the tests live in the `--bin servera` target. One more test, `live_rig`, is
   `#[ignore]`d: it needs three disposable Docker SSH containers (setup in the headers of
   `src/russh_client_live_test.rs` and `src/russh_client_features_live_test.rs`; `LIVE_ONLY=wg`
   also needs the WireGuard gateway container described there) and is run with
-  `cargo test live_rig -- --ignored --nocapture --test-threads=1`. Never point it at a real host. Neither npm project (`servera-app` frontend, `servera-web`)
+  `cargo test live_rig -- --ignored --nocapture --test-threads=1`. Never point it at a real host.
+  `deploy_rig` (also `#[ignore]`d) does the same for Deployments against the container in
+  `src-tauri/deploy-rig/` (setup in its Dockerfile header; run `reset.sh` before each run). Neither npm project (`servera-app` frontend, `servera-web`)
   has a JS test framework configured — no vitest/jest/playwright in either `package.json`.
 
 ## graphify
