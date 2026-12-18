@@ -170,6 +170,19 @@ impl SudoGate {
     }
 
     async fn ask(&self, label: Option<&str>, command: &str, confirm: bool, needs_password: bool, wrong_password: bool) -> Option<SudoAnswer> {
+        self.request(label, command, confirm, needs_password, wrong_password, true).await
+    }
+
+    /// "Go ahead?" for a change that runs as the login user, such as stopping
+    /// an app: confirmed like any other, but without claiming it is root.
+    pub async fn confirm_unprivileged(&self, label: &str, command: &str) -> Result<(), String> {
+        self.request(Some(label), command, true, false, false, false)
+            .await
+            .map(|_| ())
+            .ok_or_else(|| format!("{SUDO_CANCELLED}: the command was not run."))
+    }
+
+    async fn request(&self, label: Option<&str>, command: &str, confirm: bool, needs_password: bool, wrong_password: bool, as_root: bool) -> Option<SudoAnswer> {
         let request_id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = tokio::sync::oneshot::channel();
         let state = self.app.state::<crate::AppState>();
@@ -183,6 +196,7 @@ impl SudoGate {
                 "label": label,
                 "command": command,
                 "confirm": confirm,
+                "as_root": as_root,
                 "needs_password": needs_password,
                 "wrong_password": wrong_password,
                 "can_remember": self.profile_id.is_some(),

@@ -1369,6 +1369,17 @@ impl RusshExecConn {
         Self::lenient(self.exec_elevated(command, Intent::Read).await?)
     }
 
+    /// Ask before a change that runs as the login user. `what` is shown in the
+    /// dialog in place of the script that will run. Never escalates.
+    pub async fn confirm_change(&self, what: &str, label: &str) -> Result<(), String> {
+        match &self.gate {
+            // A root login runs everything as root, so say so.
+            Some(gate) if self.is_root => gate.confirm(Some(label), what, false, |pw| self.check_sudo_password(pw)).await,
+            Some(gate) => gate.confirm_unprivileged(label, what).await,
+            None => Ok(()),
+        }
+    }
+
     /// One real round trip: write a byte to the persistent `cat` channel and
     /// time its echo. `None` (rather than an error) when the probe channel is
     /// already in use, or when this connection was dialed without a probe

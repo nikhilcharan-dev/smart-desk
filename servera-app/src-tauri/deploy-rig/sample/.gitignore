@@ -1,0 +1,6 @@
+node_modules
+dist
+.env
+
+# The sample app ships its env template; the root ignore rules would drop it.
+!.env.example

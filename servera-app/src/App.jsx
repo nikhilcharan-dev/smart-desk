@@ -30,6 +30,7 @@ const PortScanner = lazy(() => import("./components/PortScanner/PortScanner"));
 const Snippets = lazy(() => import("./components/Snippets/Snippets"));
 const LogViewer = lazy(() => import("./components/LogViewer/LogViewer"));
 const DockerManager = lazy(() => import("./components/DockerManager/DockerManager"));
+const Deployments = lazy(() => import("./components/Deployments/Deployments"));
 const FirewallManager = lazy(() => import("./components/FirewallManager/FirewallManager"));
 const PackageManager = lazy(() => import("./components/PackageManager/PackageManager"));
 import PermissionModal from "./components/FileExplorer/PermissionModal";
@@ -980,6 +981,15 @@ export default function App() {
                             <ErrorBoundary>
                                 <Suspense fallback={<ViewFallback />}>
                                     <TermHub />
+                                </Suspense>
+                            </ErrorBoundary>
+                        )}
+                    </div>
+                    <div style={{ display: activeView === "deployments" ? "flex" : "none", flexDirection: "column", height: "100%", width: "100%" }}>
+                        {mountedViews.has("deployments") && (
+                            <ErrorBoundary>
+                                <Suspense fallback={<ViewFallback />}>
+                                    <Deployments active={activeView === "deployments"} onOpenPort={forwardPortToCloudBrowser} />
                                 </Suspense>
                             </ErrorBoundary>
                         )}

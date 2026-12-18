@@ -10,6 +10,7 @@ pub mod processes;
 pub mod ports;
 pub mod firewall;
 pub mod services;
+pub mod deploy;
 pub mod docker;
 pub mod linux_monitor;
 pub mod windows_monitor;
