@@ -126,7 +126,8 @@ connection, so nothing queues behind a lock. Things that follow from that and ar
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
 
 Rules:
-- For codebase questions, first run `graphify query "<question>"` when graphify-out/graph.json exists. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
-- If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
-- Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
+- A name, string, route, or how a behaviour works: grep, then read the source.
+- What uses a symbol, or how two things connect: `graphify explain "<symbol>"` or `graphify path "<A>" "<B>"`. `explain` lists only the first 20 links, so grep when you need every caller.
+- When you don't know what to search for, `graphify query "<question>" --budget 600` can suggest files to start from. It can miss the right file, so confirm with grep.
+- The graph can be older than the code, so read the source before changing it.
 - After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
