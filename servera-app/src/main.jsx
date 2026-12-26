@@ -16,9 +16,15 @@ import '@fontsource/jetbrains-mono/400.css'
 import '@fontsource/jetbrains-mono/500.css'
 import '@fontsource/jetbrains-mono/600.css'
 import '@fontsource/jetbrains-mono/700.css'
+import { invoke } from '@tauri-apps/api/core'
 import './index.css'
 import App from './App.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
+
+// A page that is loading has no sessions yet. After a reload (F5, or Restart on
+// the crash screen) the backend still has the last page's: connections, shells
+// and tunnels nothing on screen owns any more.
+invoke('disconnect_all').catch(() => {})
 
 createRoot(document.getElementById('root')).render(
     <ErrorBoundary>

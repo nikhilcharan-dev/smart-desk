@@ -86,8 +86,16 @@ connection, so nothing queues behind a lock. Things that follow from that and ar
   channel: a dropped russh `Channel` is NOT closed on the server.
 - A tunnel or log stream with no session of its own dials a connection and owns it, jump hosts
   included, for as long as it runs (`tunnel_handle` returns the owner to hold).
+- Opening a channel costs a round trip, so a connection keeps two idle ones ready
+  (`SPARE_CHANNELS`). Get session channels from `session_channel()`, never from russh directly.
+- Commands that touch disk or block are `#[tauri::command(async)]`: a plain sync command runs on
+  the UI thread and freezes the window. Terminal input stays sync to keep keystrokes in order.
 - Keepalive is the transport's (russh), not the UI's: UI polling must never be what keeps a
   connection alive.
+- A page that loads owns no sessions: `main.jsx` calls `disconnect_all` first, which is what
+  cleans up after F5, the crash screen's Restart, and the reload `reload_after_crash` (main.rs,
+  Windows only) does when the page's process dies. A command still running is left to finish
+  before its connection closes, on purpose. App exit (`shutdown_all`) does not wait for it.
 - There is no ssh2 any more. A russh failure is the error the user sees; nothing falls back.
 
 **IPC Pattern:** React components call Rust functions via `invoke("command_name", { args })`. Rust functions are annotated with `#[tauri::command]` and registered in `main.rs` via `invoke_handler`.
@@ -104,13 +112,15 @@ connection, so nothing queues behind a lock. Things that follow from that and ar
 ## Key Conventions
 
 - **Frontend**: React 19 with hooks (no class components, no state management library). JSX files (not TSX).
+- **Terminal typing**: `utils/terminalSpeed.js` draws typed characters before the server echoes
+  them, on slow links only. It must never guess at a prompt that does not echo (passwords).
 - **Styling**: Single global CSS file (`index.css`) with CSS custom properties for theming. Dark theme with `--bg-*`, `--text-*`, `--accent-*` variables.
 - **Rust async**: Uses `tokio` runtime. SSH is async russh; `AppState` keeps its maps behind `std::sync::Mutex` (never held across an `.await`). `os_support` probes are synchronous, so commands reach them through `blocking_exec` inside `block_in_place`.
 - **Linting**: ESLint for `servera-app`, Biome for `servera-web` — different tools, don't mix them.
 - **Bundle targets**: Windows (NSIS), Linux (DEB + AppImage). macOS builds configured but no DMG target in current config.
 - **App identifier**: `com.servera.smartdesk`
 - **Tests**: the Rust backend has `#[cfg(test)]` unit tests — run them with `cargo test`
-  from `servera-app/src-tauri` (123 as of Dec 2026, in `known_hosts`, `os_support`, `russh_client`,
+  from `servera-app/src-tauri` (124 as of Dec 2026, in `known_hosts`, `os_support`, `russh_client`,
   `russh_tunnel`, `ssh_client` and `wireguard`). `cargo test --lib` fails: the crate is a
   binary, so the tests live in the `--bin servera` target. One more test, `live_rig`, is
   `#[ignore]`d: it needs three disposable Docker SSH containers (setup in the headers of

@@ -29,43 +29,83 @@ body.dnd-active .drag-underlay {
   pointer-events: auto;
 }
 
+/* Opening the rail slides the page aside by as much as the rail grows. The page
+   keeps its size, its right side running off the window, so nothing in it is laid
+   out again (a terminal would otherwise resize). The delay keeps the rail shut
+   when the pointer only passes through. */
 .app-sidebar {
+  position: relative;
   width: 56px;
-  background: #080a0f;
-  border-right: 1px solid #1f2532;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 10px 0;
-  z-index: 10;
-  overflow-y: auto;
-  overflow-x: hidden;
+  flex-shrink: 0;
+  z-index: 60; /* above everything in the page but its dialogs */
 }
 
-.app-sidebar::-webkit-scrollbar {
+.sidebar-panel {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 56px;
+  display: flex;
+  flex-direction: column;
+  padding: 6px 0;
+  background: #080a0f;
+  border-right: 1px solid #1f2532;
+  overflow-x: hidden;
+  overflow-y: auto;
+  transition: width 0.2s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+.sidebar-panel::-webkit-scrollbar {
   width: 0;
 }
 
-.sidebar-icon,
-.sidebar-spacer,
-.sidebar-icon.danger {
-  pointer-events: auto;
+.app-sidebar:hover .sidebar-panel,
+.sidebar-panel:has(:focus-visible) {
+  width: 208px;
+  transition-delay: 0.12s;
 }
 
+.app-sidebar:hover ~ .app-main,
+.app-sidebar:has(:focus-visible) ~ .app-main {
+  transform: translateX(152px);
+  transition-delay: 0.12s;
+}
+
+/* Shares the rail's height with the others, so that all of them fit the default
+   window. Below the minimum the rail scrolls. */
 .sidebar-icon {
-  width: 38px;
-  height: 38px;
+  flex: 1 0 32px;
+  max-height: 42px;
+  margin: 0 8px;
+  padding: 0 9px;
   display: flex;
   align-items: center;
-  justify-content: center;
-  margin-bottom: 4px;
-  border-radius: 10px;
-  cursor: pointer;
-  font-size: 20px;
+  gap: 16px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
   color: #6b7280;
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  font-family: var(--font-ui);
+  cursor: pointer;
   position: relative;
+  transition: background 0.2s, color 0.2s;
+}
+
+.sidebar-icon svg {
   flex-shrink: 0;
+}
+
+.sidebar-label {
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.app-sidebar:hover .sidebar-label,
+.sidebar-panel:has(:focus-visible) .sidebar-label {
+  opacity: 1;
+  transition-delay: 0.16s;
 }
 
 .sidebar-icon:hover {
@@ -81,59 +121,16 @@ body.dnd-active .drag-underlay {
 .sidebar-icon[data-active="true"]::before {
   content: '';
   position: absolute;
-  left: -12px;
+  left: -8px;
   height: 20px;
   width: 3px;
   background: #4f9cff;
   border-radius: 0 3px 3px 0;
 }
 
-/* ── Sidebar Tooltip (fixed-position, immune to overflow clip) ── */
-.sidebar-tip {
-  position: fixed;
-  transform: translateY(-50%);
-  background: #1a1f2e;
-  color: #e5e7eb;
-  font-size: 11.5px;
-  font-weight: 600;
-  font-family: var(--font-ui);
-  padding: 6px 12px;
-  border-radius: 8px;
-  white-space: nowrap;
-  pointer-events: none;
-  z-index: 9999;
-  border: 1px solid #262b3d;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
-  letter-spacing: 0.01em;
-  animation: tipSlideIn 0.12s ease-out;
-}
-
-@keyframes tipSlideIn {
-  from {
-    opacity: 0;
-    transform: translateY(-50%) translateX(-6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(-50%) translateX(0);
-  }
-}
-
-.sidebar-spacer {
-  flex: 1;
-}
-
-.sidebar-icon.danger {
-  color: #ef4444;
-}
-
-.sidebar-icon.danger:hover {
-  background: rgba(239, 68, 68, 0.15);
-  color: #ff6b6b;
-}
-
 .app-main {
   flex: 1;
+  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.3, 1);
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -451,17 +448,34 @@ body.dnd-active .drag-underlay {
   .app-sidebar {
     width: 100%;
     height: 60px;
+  }
+
+  .sidebar-panel,
+  .app-sidebar:hover .sidebar-panel,
+  .sidebar-panel:has(:focus-visible) {
+    width: 100%;
     flex-direction: row;
+    align-items: center;
     border-right: none;
     border-top: 1px solid #1f2532;
     padding: 0 16px;
-    justify-content: space-around;
+    overflow-x: auto;
+  }
+
+  .app-sidebar:hover ~ .app-main,
+  .app-sidebar:has(:focus-visible) ~ .app-main {
+    transform: none;
   }
 
   .sidebar-icon {
-    margin-bottom: 0;
-    width: 36px;
+    flex: 1 0 38px;
     height: 36px;
+    margin: 0;
+    justify-content: center;
+  }
+
+  .sidebar-label {
+    display: none;
   }
 
   .sidebar-icon[data-active="true"]::before {
@@ -472,15 +486,6 @@ body.dnd-active .drag-underlay {
     height: 3px;
     transform: translateX(-50%);
     border-radius: 3px 3px 0 0;
-  }
-
-  /* Hide tooltips on mobile */
-  .sidebar-tip {
-    display: none;
-  }
-
-  .sidebar-spacer {
-    display: none;
   }
 
   .app-main {

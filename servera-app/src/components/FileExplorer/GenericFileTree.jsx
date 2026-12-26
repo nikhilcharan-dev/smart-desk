@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { memo, useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { MAIN_SESSION_ID } from "../../utils/terminal";
@@ -90,6 +90,39 @@ const parseBreadcrumbs = (path, mode) => {
     }
 };
 
+/** One entry. `actions` is a ref holding the current handlers, so that a folder
+    with thousands of files does not re-render all of them for every click. */
+const FileRow = memo(function FileRow({ file, mode, viewMode, selected, showPath, actions }) {
+    return (
+        <div
+            className={`file-item ${viewMode === 'grid' ? 'grid-style' : 'list-style'} ${selected ? 'selected' : ''}`}
+            onDoubleClick={() => actions.current.navigate(file)}
+            onClick={(e) => actions.current.click(e, file)}
+            onContextMenu={(e) => actions.current.contextMenu(e, file)}
+            onMouseDown={(e) => actions.current.mouseDown(e, file)}
+            data-path={file.path}
+            data-is-dir={file.is_dir}
+            data-mode={mode}
+        >
+            <div className="file-icon">
+                {renderFileItemIcon(file, viewMode)}
+            </div>
+            <div className="file-name" title={file.path}>{file.name}</div>
+            {viewMode === 'list' && showPath && (
+                <div className="file-path-hint" title={file.path}>{file.path}</div>
+            )}
+            {viewMode === 'list' && (
+                <div className="file-size">
+                    {file.is_dir ? '--' : formatSize(file.size)}
+                </div>
+            )}
+        </div>
+    );
+});
+
+/** Folders remembered per pane, so going back to one does not wait for it. */
+const MAX_REMEMBERED_FOLDERS = 50;
+
 // mode: 'sftp' | 'local'
 export default function GenericFileTree({ mode = 'sftp', initialPath = "/", profileId = null, onDropFile, onOpenFile, refreshTrigger }) {
     const { startTransfer } = useTransfers();
@@ -131,8 +164,17 @@ export default function GenericFileTree({ mode = 'sftp', initialPath = "/", prof
         modalInputRef.current = modalInput;
     }, [modalInput]);
 
+    const listingsRef = useRef(new Map()); // path -> last listing seen
+    const loadReqId = useRef(0);
+
+    // A folder seen before is shown from memory at once and then replaced by
+    // what the server says, so it is never stale for longer than the request.
     const loadFiles = useCallback(async (path) => {
-        setLoading(true);
+        const reqId = ++loadReqId.current;
+        const listings = listingsRef.current;
+        const known = listings.get(path);
+        if (known) setFiles(known);
+        setLoading(!known);
         setError(null);
         try {
             const command = mode === 'sftp' ? "sftp_list" : "local_list_files";
@@ -140,12 +182,19 @@ export default function GenericFileTree({ mode = 'sftp', initialPath = "/", prof
                 ? { sessionId: MAIN_SESSION_ID, path: path === "DRIVES" ? "" : path }
                 : { path: path === "DRIVES" ? "" : path };
             const res = await invoke(command, args);
+            listings.delete(path); // re-inserted last, as the most recent
+            listings.set(path, res);
+            if (listings.size > MAX_REMEMBERED_FOLDERS) listings.delete(listings.keys().next().value);
+            if (reqId !== loadReqId.current) return; // moved on to another folder
             setFiles(res);
         } catch (err) {
             console.error(`Failed to load ${mode} files:`, err);
+            listings.delete(path);
+            if (reqId !== loadReqId.current) return;
+            if (known) setFiles([]); // gone, or no longer readable
             setError(formatRemoteError(err, `Listing ${path}`));
         } finally {
-            setLoading(false);
+            if (reqId === loadReqId.current) setLoading(false);
         }
     }, [mode]);
 
@@ -639,7 +688,7 @@ export default function GenericFileTree({ mode = 'sftp', initialPath = "/", prof
         });
     };
 
-    const getSortedFiles = useCallback(() => {
+    const sortedFiles = useMemo(() => {
         // Recursive search results are already filtered server-side; otherwise
         // filter the current directory listing client-side as the user types.
         const filtered = searchResults !== null
@@ -672,8 +721,14 @@ export default function GenericFileTree({ mode = 'sftp', initialPath = "/", prof
         return sortConfig.dir === 'asc' ? ' ↑' : ' ↓';
     };
 
-    const sortedFiles = getSortedFiles();
     const breadcrumbs = parseBreadcrumbs(currentPath, mode);
+
+    const rowActions = useRef({});
+    useEffect(() => {
+        rowActions.current = {
+            navigate: handleNavigate, click: handleFileClick, contextMenu: handleContextMenu, mouseDown: handleMouseDown,
+        };
+    });
 
     return (
         <div
@@ -759,30 +814,15 @@ export default function GenericFileTree({ mode = 'sftp', initialPath = "/", prof
                 {error && <div className="error-message">{error}</div>}
 
                 {sortedFiles.map((file) => (
-                    <div
+                    <FileRow
                         key={file.path}
-                        className={`file-item ${viewMode === 'grid' ? 'grid-style' : 'list-style'} ${selectedFile?.path === file.path ? 'selected' : ''}`}
-                        onDoubleClick={() => handleNavigate(file)}
-                        onClick={(e) => handleFileClick(e, file)}
-                        onContextMenu={(e) => handleContextMenu(e, file)}
-                        onMouseDown={(e) => handleMouseDown(e, file)}
-                        data-path={file.path}
-                        data-is-dir={file.is_dir}
-                        data-mode={mode}
-                    >
-                        <div className="file-icon">
-                            {renderFileItemIcon(file, viewMode)}
-                        </div>
-                        <div className="file-name" title={file.path}>{file.name}</div>
-                        {viewMode === 'list' && searchResults !== null && (
-                            <div className="file-path-hint" title={file.path}>{file.path}</div>
-                        )}
-                        {viewMode === 'list' && (
-                            <div className="file-size">
-                                {file.is_dir ? '--' : formatSize(file.size)}
-                            </div>
-                        )}
-                    </div>
+                        file={file}
+                        mode={mode}
+                        viewMode={viewMode}
+                        selected={selectedFile?.path === file.path}
+                        showPath={searchResults !== null}
+                        actions={rowActions}
+                    />
                 ))}
             </div>
 

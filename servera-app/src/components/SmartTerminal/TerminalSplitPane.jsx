@@ -4,7 +4,8 @@ import { FitAddon } from "@xterm/addon-fit";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { X, Terminal as TerminalIcon } from "lucide-react";
-import { fitAndResize } from "../../utils/terminal";
+import { fitAndResize, followSize } from "../../utils/terminal";
+import { enableGpuRenderer, predictEcho } from "../../utils/terminalSpeed";
 import { isAppShortcut, acceptTerminalPastes } from "../../utils/shortcuts";
 import "@xterm/xterm/css/xterm.css";
 import "./TerminalSplitPane.css";
@@ -48,7 +49,9 @@ export default function TerminalSplitPane({
                 cursor: "#4af626",
                 selection: "#1c2230",
             },
+            allowProposedApi: true, // decorations, for predictEcho
         });
+        const echo = predictEcho(term);
 
         const fitAddon = new FitAddon();
         term.loadAddon(fitAddon);
@@ -56,6 +59,7 @@ export default function TerminalSplitPane({
 
         if (canvasRef.current) {
             term.open(canvasRef.current);
+            enableGpuRenderer(term);
         }
 
         const handleResize = () => {
@@ -68,15 +72,13 @@ export default function TerminalSplitPane({
         window.addEventListener("focus", handleResize);
 
         // ResizeObserver to automatically refit when pane sizes change
-        const resizeObserver = new ResizeObserver(() => {
-            handleResize();
-        });
-        if (canvasRef.current) {
-            resizeObserver.observe(canvasRef.current);
-        }
+        const stopFollowing = canvasRef.current
+            ? followSize(canvasRef.current, term, fitAddon, sessionId)
+            : null;
 
         // Handle user keyboard input to this session
         term.onData((data) => {
+            echo.input(data);
             invoke("send_ssh_input", { sessionId, input: data }).catch(() => {});
         });
 
@@ -134,7 +136,9 @@ export default function TerminalSplitPane({
             if (e.key === "v" || e.key === "V") {
                 e.preventDefault();
                 navigator.clipboard.readText().then((text) => {
-                    if (text) invoke("send_ssh_input", { sessionId, input: text });
+                    if (!text) return;
+                    echo.input(text);
+                    invoke("send_ssh_input", { sessionId, input: text });
                 }).catch(() => {});
                 return false;
             }
@@ -174,7 +178,7 @@ export default function TerminalSplitPane({
         // promise resolving: an unmount in that window used to leave `unlisten`
         // undefined, so the handler stayed attached for the rest of the session.
         listen(`ssh-output:${sessionId}`, (e) => {
-            term.write(e.payload);
+            term.write(e.payload, echo.settle);
             settle(250);
         }).then((fn) => {
             if (cancelled) {
@@ -197,7 +201,8 @@ export default function TerminalSplitPane({
             clearTimeout(deadlineTimer);
             window.removeEventListener("resize", handleResize);
             window.removeEventListener("focus", handleResize);
-            resizeObserver.disconnect();
+            stopFollowing?.();
+            echo.dispose();
             cancelled = true;
             if (unlisten) unlisten();
             term.dispose();

@@ -87,8 +87,9 @@ impl ProfileManager {
         }
         let store = ProfileStore { profiles };
         let data = serde_json::to_string_pretty(&store).map_err(|e| e.to_string())?;
-        fs::write(&self.path, data).map_err(|e| e.to_string())?;
-        Ok(())
+        // Atomic: profiles are read from other threads while this runs, and must
+        // never be seen half written.
+        crate::local_ops::write_atomic(&self.path.to_string_lossy(), data.as_bytes())
     }
 }
 

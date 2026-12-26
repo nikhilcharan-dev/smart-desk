@@ -759,6 +759,13 @@
 }
 
 /* List Item */
+/* Rows out of view are not laid out or painted, however long the folder is.
+   Not while a drop target: its glow reaches outside the row. */
+.file-item.list-style:not(.drop-folder-manual) {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 32px;
+}
+
 .file-item.list-style {
     display: flex;
     align-items: center;

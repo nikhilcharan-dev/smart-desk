@@ -1,144 +1,166 @@
 /* ============================================
-   STARTUP ANIMATION — Terminal Boot Sequence
+   STARTUP ANIMATION — the logo stacks itself
+   Only opacity and transform move. Delays and durations are set in the JSX,
+   where the sound is timed to them.
    ============================================ */
 
 .startup-wrap {
   position: fixed;
   inset: 0;
   z-index: 9999;
-  background: #070b0e;
+  background: radial-gradient(ellipse 60% 55% at 50% 46%, #101a2e 0%, #0a0f18 55%, #070b0e 100%);
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  transition: opacity 0.45s ease, transform 0.45s ease, filter 0.45s ease;
+  transition-property: opacity;
+  transition-timing-function: ease;
 }
 
 .startup-wrap.fading {
   opacity: 0;
-  transform: scale(0.97);
-  filter: blur(5px) brightness(2.5);
   pointer-events: none;
 }
 
-/* ── Scanlines overlay ── */
-.startup-wrap::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: repeating-linear-gradient(
-    0deg,
-    transparent,
-    transparent 3px,
-    rgba(79, 124, 255, 0.013) 3px,
-    rgba(79, 124, 255, 0.013) 4px
-  );
-  pointer-events: none;
-  z-index: 0;
-}
-
-/* ── Vignette ── */
-.startup-wrap::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(
-    ellipse 75% 75% at 50% 50%,
-    transparent 40%,
-    rgba(0, 0, 0, 0.55) 100%
-  );
-  pointer-events: none;
-  z-index: 0;
-}
-
-/* ── Log container ── */
-.startup-log {
+.startup-stage {
   position: relative;
-  z-index: 1;
-  width: min(640px, 90vw);
-  font-family: 'JetBrains Mono', 'Courier New', monospace;
-  font-size: 12.5px;
-  line-height: 1.55;
+  width: 168px;
+  height: 170px;
+  transition: transform 0.7s ease;
 }
 
-/* ── Each log line ── */
-.startup-line {
-  display: flex;
-  align-items: baseline;
-  gap: 14px;
-  margin-bottom: 5px;
-  animation: lineSlideIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+.startup-wrap.fading .startup-stage {
+  transform: scale(1.12);
 }
 
-@keyframes lineSlideIn {
-  from {
-    opacity: 0;
-    transform: translateX(-10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-/* ── Tags ── */
-.startup-tag {
-  display: inline-block;
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.09em;
-  padding: 1px 7px;
-  border-radius: 3px;
-  flex-shrink: 0;
-  min-width: 42px;
-  text-align: center;
-}
-
-.startup-tag.tag-boot  { background: rgba(124,58,255,0.18); color: #a78bfa; border: 1px solid rgba(124,58,255,0.35); }
-.startup-tag.tag-ok    { background: rgba(32,190,56,0.14);  color: #4ade80; border: 1px solid rgba(32,190,56,0.3); }
-.startup-tag.tag-info  { background: rgba(79,124,255,0.15); color: #7c9fff; border: 1px solid rgba(79,124,255,0.3); }
-.startup-tag.tag-warn  { background: rgba(255,193,7,0.12);  color: #fbbf24; border: 1px solid rgba(255,193,7,0.3); }
-.startup-tag.tag-ready { background: rgba(32,190,56,0.2);   color: #4ade80; border: 1px solid rgba(32,190,56,0.45); }
-
-/* ── Message text ── */
-.startup-msg {
-  color: #7a8399;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.startup-msg .hi-ok    { color: #4ade80; font-weight: 600; }
-.startup-msg .hi-info  { color: #7c9fff; font-weight: 600; }
-.startup-msg .hi-warn  { color: #fbbf24; font-weight: 600; }
-.startup-msg .hi-boot  { color: #c4b5fd; font-weight: 600; }
-.startup-msg .hi-ready { color: #4ade80; font-weight: 700; font-size: 13.5px; }
-
-/* ── Blinking cursor after last line ── */
-.startup-cursor {
-  display: inline-block;
-  width: 7px;
-  height: 13px;
-  background: #4f7cff;
-  border-radius: 1px;
-  margin-left: 4px;
-  vertical-align: middle;
-  animation: cursorBlink 0.65s step-end infinite;
-}
-
-@keyframes cursorBlink {
-  0%, 100% { opacity: 1; }
-  50%       { opacity: 0; }
-}
-
-/* ── Version watermark ── */
-.startup-watermark {
+/* ── The three servers: one logo each, cut along the gaps between them ── */
+.startup-layer {
   position: absolute;
-  bottom: 20px;
-  right: 24px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  animation: startupDrop cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.startup-layer.top    { clip-path: polygon(0 0, 100% 0, 100% 20.9%, 50% 45.9%, 0 20.9%); }
+.startup-layer.middle { clip-path: polygon(0 20.9%, 50% 45.9%, 100% 20.9%, 100% 49.4%, 50% 73.8%, 0 49.4%); }
+.startup-layer.bottom { clip-path: polygon(0 49.4%, 50% 73.8%, 100% 49.4%, 100% 100%, 0 100%); }
+
+@keyframes startupDrop {
+  from { opacity: 0; transform: translateY(-150px); }
+  35%  { opacity: 1; }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ── The impact: the stack gives a little and springs back ── */
+.startup-stack {
+  position: absolute;
+  inset: 0;
+  animation: startupSettle ease-in-out both;
+}
+
+@keyframes startupSettle {
+  from { transform: translateY(0); }
+  16%  { transform: translateY(6px); }
+  42%  { transform: translateY(-2.5px); }
+  68%  { transform: translateY(1px); }
+  to   { transform: translateY(0); }
+}
+
+/* ── The floor ──
+   The logo is drawn at 2:1, so a circle on the floor under it is an ellipse
+   half as tall as it is wide. The base of the stack is centred 75% down. Both
+   are behind the stack, which hides the part of the wave that is behind it. */
+.startup-floor,
+.startup-wave {
+  position: absolute;
+  left: 50%;
+  top: 75%;
+  width: 640px;
+  height: 320px;
+  margin: -160px 0 0 -320px;
+}
+
+/* Light spilling from under the stack: a flash, then what is left of it. */
+.startup-floor {
+  background: radial-gradient(ellipse closest-side, rgba(96, 156, 255, 0.24) 0%, rgba(79, 124, 255, 0.09) 34%, rgba(79, 124, 255, 0) 78%);
+  animation: startupFloor ease-out both;
+}
+
+@keyframes startupFloor {
+  from { opacity: 0; transform: scale(0.45); }
+  12%  { opacity: 1; }
+  to   { opacity: 0.42; transform: scale(1); }
+}
+
+/* A crest with a sharp front and a soft tail. It starts at the edge of the
+   base, fast, then slows and loses strength as it covers more floor. */
+.startup-wave {
+  background: radial-gradient(ellipse closest-side,
+    rgba(79, 124, 255, 0) 76%,
+    rgba(79, 124, 255, 0.05) 88%,
+    rgba(110, 178, 255, 0.24) 96%,
+    rgba(180, 212, 255, 0.45) 98%,
+    rgba(180, 212, 255, 0) 100%);
+  animation-name: startupSpread, startupWeaken;
+  animation-timing-function: cubic-bezier(0.12, 0.62, 0.3, 1), linear;
+  animation-fill-mode: both;
+}
+
+.startup-wave.echo {
+  filter: opacity(0.35);
+}
+
+@keyframes startupSpread {
+  from { transform: scale(0.27); }
+  to   { transform: scale(1); }
+}
+
+@keyframes startupWeaken {
+  from { opacity: 0; }
+  5%   { opacity: 1; }
+  25%  { opacity: 0.45; }
+  50%  { opacity: 0.1; }
+  to   { opacity: 0; }
+}
+
+/* ── Name ── */
+.startup-name {
+  margin-top: 34px;
+  font-family: var(--font-heading);
+  font-size: 34px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+  color: var(--text-main);
+  animation: startupRise cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.startup-version {
+  position: absolute;
+  bottom: 22px;
   font-family: 'JetBrains Mono', monospace;
-  font-size: 10px;
-  color: rgba(255, 255, 255, 0.08);
-  letter-spacing: 0.15em;
-  text-transform: uppercase;
-  z-index: 1;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: rgba(230, 232, 238, 0.4);
+  animation: startupRise cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes startupRise {
+  from { opacity: 0; transform: translateY(18px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .startup-wave { display: none; }
+  .startup-stack { animation: none; }
+  .startup-floor { animation-name: startupAppear; }
+  .startup-layer, .startup-name, .startup-version { animation-name: startupAppear; }
+  .startup-stage { transition: none; }
+  .startup-wrap.fading .startup-stage { transform: none; }
+}
+
+@keyframes startupAppear {
+  from { opacity: 0; }
+  to   { opacity: 1; }
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Wifi, WifiOff, Shield, KeyRound, Search, Settings } from "lucide-react";
+import { Wifi, WifiOff, Shield, KeyRound, LogOut, Search, Settings } from "lucide-react";
 import WindowControls from "../Common/WindowControls";
 import { VAULT_SHORTCUT } from "../../utils/shortcuts";
 import "./TopBar.css";
@@ -37,6 +37,7 @@ export default function TopBar({
     onOpenCmd,
     onOpenSettings,
     isSettingsActive,
+    onDisconnect,
 }) {
     const [profiles, setProfiles] = useState([]);
     const [wgStatus, setWgStatus] = useState(null); // null = no active wireguard gateway
@@ -119,12 +120,13 @@ export default function TopBar({
 
     useEffect(() => {
         let unlisten;
+        let cancelled = false;
         listen("tunnel-status", (e) => {
             if (e.payload?.type !== "wireguard") return;
             setWgStatus(e.payload.status === "stopped" ? null : e.payload);
             loadTunnels();
-        }).then(fn => (unlisten = fn));
-        return () => { if (unlisten) unlisten(); };
+        }).then(fn => { if (cancelled) fn(); else unlisten = fn; });
+        return () => { cancelled = true; if (unlisten) unlisten(); };
     }, [loadTunnels]);
 
     useEffect(() => {
@@ -203,21 +205,18 @@ export default function TopBar({
                     </span>
                 )}
             </div>
+            {onOpenCmd ? (
+                <button
+                    className="topbar-cmd-btn"
+                    onClick={onOpenCmd}
+                    title="Command Palette (Ctrl+K)"
+                >
+                    <Search size={13} />
+                    <span className="topbar-cmd-text">Search commands</span>
+                    <kbd className="topbar-cmd-kbd">Ctrl+K</kbd>
+                </button>
+            ) : <span />}
             <div className="topbar-right" ref={anchorRef}>
-                {onOpenCmd && (
-                    <button
-                        className="topbar-cmd-btn"
-                        onClick={onOpenCmd}
-                        title="Command Palette (Ctrl+K)"
-                    >
-                        <Search size={13} />
-                        <span className="topbar-cmd-text">Commands</span>
-                        <kbd className="topbar-cmd-kbd">Ctrl+K</kbd>
-                    </button>
-                )}
-
-                <div className="topbar-divider" />
-
                 {onOpenVault && (
                     <button
                         className="topbar-icon-btn"
@@ -249,6 +248,17 @@ export default function TopBar({
                         title="Settings & Tools"
                     >
                         <Settings size={15} />
+                    </button>
+                )}
+
+                {onDisconnect && (
+                    <button
+                        className="topbar-icon-btn topbar-disconnect"
+                        onClick={onDisconnect}
+                        title={`Disconnect from ${profileName || ip}`}
+                        aria-label="Disconnect"
+                    >
+                        <LogOut size={15} />
                     </button>
                 )}
 

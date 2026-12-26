@@ -177,6 +177,70 @@ struct PingChannel {
     echoed: usize,
 }
 
+/// How many session channels a primary connection keeps open ahead of need.
+const SPARE_CHANNELS: usize = 2;
+
+/// A server frees a finished command's session a moment after saying it is
+/// done, so at its limit the next command can be refused although one is about
+/// to be free. Tried again this often, this far apart, before giving up.
+const REFUSED_RETRIES: usize = 4;
+const REFUSED_PAUSE: Duration = Duration::from_millis(50);
+
+/// Session channels opened before anything asks for one. Running a command
+/// costs two round trips, one to open its channel and one to run it; taking a
+/// channel that is already open leaves only the second.
+///
+/// A server caps sessions per connection (`MaxSessions`, 10 on OpenSSH) and a
+/// spare counts towards it, so everything that needs a session channel takes it
+/// from here (`session_channel`): a spare is then always the next one used,
+/// never one that was in the way.
+#[derive(Default)]
+struct Spares {
+    ready: Vec<russh::Channel<client::Msg>>,
+    /// Opens in flight, so concurrent commands do not each start a refill.
+    opening: usize,
+    /// Told when one of those has finished, either way.
+    settled: Arc<tokio::sync::Notify>,
+}
+
+type SpareSlot = Arc<std::sync::Mutex<Spares>>;
+
+/// Whether a spare is still usable. A server may have closed it while it sat
+/// idle (OpenSSH's `ChannelTimeout`); that shows up as a message already
+/// waiting on it. Never waits for one.
+async fn is_open(channel: &mut russh::Channel<client::Msg>) -> bool {
+    loop {
+        match tokio::time::timeout(Duration::ZERO, channel.wait()).await {
+            Err(_) => return true,
+            Ok(Some(ChannelMsg::Eof | ChannelMsg::Close)) | Ok(None) => return false,
+            Ok(Some(_)) => {}
+        }
+    }
+}
+
+/// Most output collected into one event to the UI.
+const OUTPUT_BATCH: usize = 256 * 1024;
+
+/// Add to `buf` the output that has already arrived on `channel`, without
+/// waiting for more, so a burst reaches the UI as one event rather than one per
+/// SSH packet. Returns the first message that was not output, if it met one,
+/// for the caller to handle next.
+async fn drain_output(
+    channel: &mut russh::Channel<client::Msg>,
+    buf: &mut Vec<u8>,
+) -> Option<Option<ChannelMsg>> {
+    while buf.len() < OUTPUT_BATCH {
+        match tokio::time::timeout(Duration::ZERO, channel.wait()).await {
+            Err(_) => return None,
+            Ok(Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. })) => {
+                buf.extend_from_slice(&data)
+            }
+            Ok(other) => return Some(other),
+        }
+    }
+    None
+}
+
 #[derive(Clone)]
 pub struct RusshExecConn {
     // `channel_open_session` etc. take `&self`, so an `Arc` is enough to share
@@ -195,6 +259,8 @@ pub struct RusshExecConn {
     /// — the ones that only exist to carry a tunnel, a log stream or a fleet
     /// command, and have no TopBar latency to report.
     ping: Option<Arc<tokio::sync::Mutex<PingChannel>>>,
+    /// `None`, like `ping`, for a connection dialed without probes.
+    spares: Option<SpareSlot>,
     /// The cached SFTP subsystem for short file operations; see `files.rs`.
     sftp: files::SftpSlot,
     /// Shared with this connection's `ClientHandler` — see its field doc.
@@ -599,28 +665,41 @@ async fn run_probe(handle: &Handle<ClientHandler>, command: &str) -> Option<Stri
     Some(String::from_utf8_lossy(&out).into_owned())
 }
 
-async fn detect_os(handle: &Handle<ClientHandler>) -> RemoteOs {
-    if let Some(s) = run_probe(handle, "uname -s").await {
-        if let Some(os) = classify_os_from_uname(&s) {
-            return os;
-        }
-    }
-    if let Some(s) = run_probe(handle, "ver").await {
-        if let Some(os) = classify_os_from_ver(&s) {
-            return os;
-        }
-    }
-    RemoteOs::Linux
+/// Read the output of `uname -s; id -u`: the OS, if it is one `uname` names,
+/// and whether the login is root. The uid is the last line, so anything a shell
+/// startup file prints first does not hide it.
+fn parse_host_probe(out: &str) -> (Option<RemoteOs>, bool) {
+    let uid = out.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default();
+    (classify_os_from_uname(out), classify_is_root(uid))
 }
 
-async fn detect_root(handle: &Handle<ClientHandler>, remote_os: RemoteOs) -> bool {
-    if remote_os == RemoteOs::Windows {
-        return false;
+/// The remote OS (unless `fixed_os` already says) and whether the login is
+/// root, in one command where the host has `uname`.
+async fn probe_host(handle: &Handle<ClientHandler>, fixed_os: Option<RemoteOs>) -> (RemoteOs, bool) {
+    match fixed_os {
+        Some(RemoteOs::Windows) => return (RemoteOs::Windows, false),
+        Some(os) => {
+            let out = run_probe(handle, "id -u").await.unwrap_or_default();
+            return (os, parse_host_probe(&out).1);
+        }
+        None => {}
     }
-    match run_probe(handle, "id -u").await {
-        Some(s) => classify_is_root(&s),
-        None => false,
+    let out = run_probe(handle, "uname -s; id -u").await.unwrap_or_default();
+    if let (Some(os), is_root) = parse_host_probe(&out) {
+        return (os, is_root);
     }
+    if let Some(os) = run_probe(handle, "ver").await.and_then(|s| classify_os_from_ver(&s)) {
+        return (os, false);
+    }
+    // No `uname` and not Windows: treated as Linux, with whatever `id` said.
+    (RemoteOs::Linux, parse_host_probe(&out).1)
+}
+
+/// Open the channel `latency()` pings.
+async fn open_ping(handle: &Handle<ClientHandler>) -> Option<PingChannel> {
+    let channel = handle.channel_open_session().await.ok()?;
+    channel.exec(false, &b"cat"[..]).await.ok()?;
+    Some(PingChannel { channel, echoed: 0 })
 }
 
 /// Read one exec channel to completion, matching ssh2's `exec_command_full`
@@ -798,25 +877,27 @@ impl RusshExecConn {
     /// is `fixed_os` or Linux, and the login is assumed not to be root.
     async fn from_chain(chain: DialedChain, fixed_os: Option<RemoteOs>, probe: bool) -> Result<Self, String> {
         let handle = Arc::new(chain.handle);
-        let (remote_os, is_root, ping) = if probe {
-            let remote_os = match fixed_os {
-                Some(os) => os,
-                None => detect_os(&handle).await,
-            };
-            let is_root = detect_root(&handle, remote_os).await;
-
-            let ping_channel = handle
-                .channel_open_session()
-                .await
-                .map_err(|e| e.to_string())?;
-            ping_channel
-                .exec(false, &b"cat"[..])
-                .await
-                .map_err(|e| e.to_string())?;
-            let ping = PingChannel { channel: ping_channel, echoed: 0 };
-            (remote_os, is_root, Some(Arc::new(tokio::sync::Mutex::new(ping))))
+        let (remote_os, is_root, ping, spares) = if probe {
+            // All at once: each is a channel of its own, so together they take
+            // as long as the slowest one, not the sum. The terminal then opens
+            // on one of the spares without a round trip. In order of need, as a
+            // server short on sessions refuses the later ones; losing the
+            // latency reading or a spare is not a reason to fail the connect.
+            let ((remote_os, is_root), ping, a, b) = tokio::join!(
+                probe_host(&handle, fixed_os),
+                open_ping(&handle),
+                handle.channel_open_session(),
+                handle.channel_open_session(),
+            );
+            let ready = [a, b].into_iter().filter_map(Result::ok).collect();
+            (
+                remote_os,
+                is_root,
+                ping.map(|p| Arc::new(tokio::sync::Mutex::new(p))),
+                Some(Arc::new(std::sync::Mutex::new(Spares { ready, ..Default::default() }))),
+            )
         } else {
-            (fixed_os.unwrap_or(RemoteOs::Linux), false, None)
+            (fixed_os.unwrap_or(RemoteOs::Linux), false, None, None)
         };
 
         Ok(Self {
@@ -827,6 +908,7 @@ impl RusshExecConn {
             gate: None,
             host_key_fingerprint: chain.host_key_fingerprint,
             ping,
+            spares,
             sftp: files::SftpSlot::default(),
             remote_forwards: chain.remote_forwards,
             dial_host: chain.dial_host,
@@ -834,6 +916,80 @@ impl RusshExecConn {
             user: chain.user,
             _jumps: Arc::new(chain.jumps),
         })
+    }
+
+    /// A session channel to run something on: a spare when one is ready, else
+    /// opened now. Either way the spares are topped up in the background.
+    pub(crate) async fn session_channel(&self) -> Result<russh::Channel<client::Msg>, russh::Error> {
+        let Some(spares) = &self.spares else {
+            return self.handle.channel_open_session().await;
+        };
+        while let Some(mut channel) = Self::take_spare(spares) {
+            if is_open(&mut channel).await {
+                self.refill_spares(spares);
+                return Ok(channel);
+            }
+        }
+        let mut retries = REFUSED_RETRIES;
+        loop {
+            match self.handle.channel_open_session().await {
+                Ok(channel) => {
+                    self.refill_spares(spares);
+                    return Ok(channel);
+                }
+                Err(e) => {
+                    // At the server's session limit a refill can have won the
+                    // last slot from this open.
+                    if let Some(channel) = Self::spare_in_flight(spares).await {
+                        return Ok(channel);
+                    }
+                    if retries == 0 || !matches!(e, russh::Error::ChannelOpenFailure(_)) {
+                        return Err(e);
+                    }
+                    retries -= 1;
+                    tokio::time::sleep(REFUSED_PAUSE).await;
+                }
+            }
+        }
+    }
+
+    /// The next spare to become ready, for as long as any is being opened.
+    async fn spare_in_flight(spares: &SpareSlot) -> Option<russh::Channel<client::Msg>> {
+        let settled = spares.lock().unwrap_or_else(|p| p.into_inner()).settled.clone();
+        loop {
+            let next = settled.notified();
+            {
+                let mut s = spares.lock().unwrap_or_else(|p| p.into_inner());
+                if !s.ready.is_empty() || s.opening == 0 {
+                    return s.ready.pop();
+                }
+            }
+            next.await;
+        }
+    }
+
+    fn take_spare(spares: &SpareSlot) -> Option<russh::Channel<client::Msg>> {
+        spares.lock().unwrap_or_else(|p| p.into_inner()).ready.pop()
+    }
+
+    fn refill_spares(&self, spares: &SpareSlot) {
+        let missing = {
+            let mut s = spares.lock().unwrap_or_else(|p| p.into_inner());
+            let missing = SPARE_CHANNELS.saturating_sub(s.ready.len() + s.opening);
+            s.opening += missing;
+            missing
+        };
+        for _ in 0..missing {
+            let (handle, spares) = (self.handle.clone(), spares.clone());
+            tokio::spawn(async move {
+                let opened = handle.channel_open_session().await;
+                let mut s = spares.lock().unwrap_or_else(|p| p.into_inner());
+                s.opening -= 1;
+                // Refused means the host is at its limit: do without.
+                s.ready.extend(opened);
+                s.settled.notify_waiters();
+            });
+        }
     }
 
     /// Open an interactive PTY on this connection — a second channel
@@ -856,11 +1012,7 @@ impl RusshExecConn {
         app_handle: AppHandle,
         session_id: String,
     ) -> Result<RusshPtySession, String> {
-        let mut channel = self
-            .handle
-            .channel_open_session()
-            .await
-            .map_err(|e| e.to_string())?;
+        let mut channel = self.session_channel().await.map_err(|e| e.to_string())?;
         channel
             .request_pty(false, "xterm-256color", 80, 24, 0, 0, &[])
             .await
@@ -878,9 +1030,12 @@ impl RusshExecConn {
             // for the same reason: the transport chunks bytes with no regard
             // for character boundaries.
             let mut pending: Vec<u8> = Vec::new();
+            // The message `drain_output` stopped at, handled on the next pass.
+            let mut carried: Option<Option<ChannelMsg>> = None;
             loop {
+                let has_carried = carried.is_some();
                 tokio::select! {
-                    cmd = input_rx.recv() => {
+                    cmd = input_rx.recv(), if !has_carried => {
                         match cmd {
                             Some(PtyCommand::Input(bytes)) => {
                                 if channel.data_bytes(bytes).await.is_err() {
@@ -895,11 +1050,17 @@ impl RusshExecConn {
                             None => break,
                         }
                     }
-                    msg = channel.wait() => {
+                    msg = async {
+                        match carried.take() {
+                            Some(msg) => msg,
+                            None => channel.wait().await,
+                        }
+                    } => {
                         match msg {
                             Some(ChannelMsg::Data { data })
                             | Some(ChannelMsg::ExtendedData { data, .. }) => {
                                 pending.extend_from_slice(&data);
+                                carried = drain_output(&mut channel, &mut pending).await;
                                 let complete = crate::ssh_client::utf8_complete_len(&pending);
                                 if complete > 0 {
                                     let chunk = String::from_utf8_lossy(&pending[..complete]).into_owned();
@@ -967,11 +1128,7 @@ impl RusshExecConn {
         sudo_password: Option<&str>,
         on_end: impl FnOnce() + Send + 'static,
     ) -> Result<LogStream, String> {
-        let mut channel = self
-            .handle
-            .channel_open_session()
-            .await
-            .map_err(|e| e.to_string())?;
+        let mut channel = self.session_channel().await.map_err(|e| e.to_string())?;
 
         let mut password = sudo_password.map(str::to_string).or_else(|| self.sudo_password());
         // Following a log is a read: no confirmation, but sudo may still need
@@ -1058,6 +1215,7 @@ impl RusshExecConn {
             let event_name = format!("log-stream:{}", stream_id);
             let mut pending: Vec<u8> = Vec::new();
             let mut stopped_by_caller = false;
+            let mut carried: Option<Option<ChannelMsg>> = None;
             loop {
                 tokio::select! {
                     // Resolves (with Err) when the handle is dropped.
@@ -1065,9 +1223,15 @@ impl RusshExecConn {
                         stopped_by_caller = true;
                         break;
                     }
-                    msg = channel.wait() => match msg {
+                    msg = async {
+                        match carried.take() {
+                            Some(msg) => msg,
+                            None => channel.wait().await,
+                        }
+                    } => match msg {
                         Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
                             pending.extend_from_slice(&data);
+                            carried = drain_output(&mut channel, &mut pending).await;
                             let complete = crate::ssh_client::utf8_complete_len(&pending);
                             if complete > 0 {
                                 let chunk = String::from_utf8_lossy(&pending[..complete]).into_owned();
@@ -1101,10 +1265,17 @@ impl RusshExecConn {
     /// them — PTYs, log streams, tunnels. Used on app exit, where there is no
     /// time to let each task close its own channel. Errors are ignored: the
     /// connection may already be gone.
+    ///
+    /// Returns once each goodbye is on the wire, not merely queued: the process
+    /// is about to exit, and would take a queued one with it. A host that has
+    /// stopped answering can hold that up, so callers bound the wait.
     pub async fn disconnect(&self) {
-        let _ = self.handle.disconnect(russh::Disconnect::ByApplication, "", "").await;
-        for jump in self._jumps.iter().rev() {
-            let _ = jump.disconnect(russh::Disconnect::ByApplication, "", "").await;
+        for hop in std::iter::once(&*self.handle).chain(self._jumps.iter().rev()) {
+            let _ = hop.disconnect(russh::Disconnect::ByApplication, "", "").await;
+            // The session's task ends right after writing it.
+            while !hop.is_closed() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
         }
     }
 
@@ -1150,11 +1321,7 @@ impl RusshExecConn {
     }
 
     pub async fn exec_command_full(&self, command: &str) -> Result<CmdOutput, String> {
-        let mut channel = self
-            .handle
-            .channel_open_session()
-            .await
-            .map_err(|e| e.to_string())?;
+        let mut channel = self.session_channel().await.map_err(|e| e.to_string())?;
         channel
             .exec(true, command.as_bytes())
             .await
@@ -1179,11 +1346,7 @@ impl RusshExecConn {
     /// Run a `sudo -S` command line, typing `pw` into it. No PTY, so the
     /// password isn't echoed into captured output.
     async fn exec_with_stdin_password(&self, wrapped: &str, pw: &str) -> Result<CmdOutput, String> {
-        let mut channel = self
-            .handle
-            .channel_open_session()
-            .await
-            .map_err(|e| e.to_string())?;
+        let mut channel = self.session_channel().await.map_err(|e| e.to_string())?;
         channel
             .exec(true, wrapped.as_bytes())
             .await
@@ -1424,6 +1587,18 @@ mod tests {
             .iter()
             .map(|a| a.as_str().to_string())
             .collect()
+    }
+
+    #[test]
+    fn host_probe_reads_os_and_root_from_one_command() {
+        assert_eq!(parse_host_probe("Linux\n0\n"), (Some(RemoteOs::Linux), true));
+        assert_eq!(parse_host_probe("Darwin\n501\n"), (Some(RemoteOs::Darwin), false));
+        // `id -u` alone, when the OS is already known.
+        assert_eq!(parse_host_probe("0\n"), (None, true));
+        // Noise from a shell startup file.
+        assert_eq!(parse_host_probe("welcome 0\nLinux\n1000\n\n"), (Some(RemoteOs::Linux), false));
+        // cmd.exe and PowerShell print nothing on stdout.
+        assert_eq!(parse_host_probe(""), (None, false));
     }
 
     #[test]

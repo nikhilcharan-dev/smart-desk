@@ -1,7 +1,7 @@
-//! Authentication for the russh backend, in the order `authenticate_session`
-//! has always tried it on ssh2: an ssh-agent first (Pageant or the Windows
-//! OpenSSH pipe on Windows, `SSH_AUTH_SOCK` elsewhere), then the profile's key
-//! file, then its password, and finally keyboard-interactive — the MFA/2FA
+//! Authentication for the russh backend: the profile's key file first, as the
+//! one key known to be meant for this host, then an ssh-agent (Pageant or the
+//! Windows OpenSSH pipe on Windows, `SSH_AUTH_SOCK` elsewhere), then the
+//! password, and finally keyboard-interactive — the MFA/2FA
 //! prompt, answered through the same `mfa-requested` / `resolve_mfa_response`
 //! round trip with the UI.
 //!
@@ -58,18 +58,17 @@ pub(super) async fn authenticate<H: Handler>(
     // that was never asked anything else.
     let mut remaining: Option<Vec<MethodKind>> = None;
 
-    match tokio::time::timeout(AGENT_TIMEOUT, try_agent(handle, user, &mut remaining)).await {
-        Ok(true) => return Ok(()),
-        Ok(false) | Err(_) => {}
-    }
+    let mut rsa_hash = RsaHash::default();
 
+    // The key file goes before the agent: every key an agent offers that the
+    // server does not know costs a round trip and one of its few allowed tries.
     // Why the profile's key file was never offered, if it wasn't: the only
     // failure here the user can fix on this machine, so it is reported.
     let mut key_error: Option<String> = None;
     if let Some(key_path) = private_key {
         match load_private_key(key_path) {
             Ok(key) => {
-                let hash_alg = rsa_hash_for(handle, key.algorithm().as_str()).await;
+                let hash_alg = rsa_hash.pick(handle, key.algorithm().as_str()).await;
                 let with_alg = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
                 if let Ok(result) = handle.authenticate_publickey(user, with_alg).await {
                     if note(&result, &mut remaining) {
@@ -79,6 +78,11 @@ pub(super) async fn authenticate<H: Handler>(
             }
             Err(e) => key_error = Some(e),
         }
+    }
+
+    match tokio::time::timeout(AGENT_TIMEOUT, try_agent(handle, user, &mut remaining, &mut rsa_hash)).await {
+        Ok(true) => return Ok(()),
+        Ok(false) | Err(_) => {}
     }
 
     if let Some(pwd) = password {
@@ -114,13 +118,23 @@ fn note(result: &AuthResult, remaining: &mut Option<Vec<MethodKind>>) -> bool {
 }
 
 /// The hash an RSA key must sign with. Servers since OpenSSH 8.8 refuse the
-/// SHA-1 `ssh-rsa` signature, so ask which `rsa-sha2-*` this one accepts. Any
-/// other key type takes no hash.
-async fn rsa_hash_for<H: Handler>(handle: &Handle<H>, algorithm: &str) -> Option<russh::keys::HashAlg> {
-    if algorithm != "ssh-rsa" {
-        return None;
+/// SHA-1 `ssh-rsa` signature, so ask which `rsa-sha2-*` this one accepts. Asked
+/// once per connection: a server that never says makes russh wait a full second
+/// for it, which an agent holding several RSA keys would pay for each.
+#[derive(Default)]
+struct RsaHash(Option<Option<russh::keys::HashAlg>>);
+
+impl RsaHash {
+    /// `None` for any other key type, which takes no hash.
+    async fn pick<H: Handler>(&mut self, handle: &Handle<H>, algorithm: &str) -> Option<russh::keys::HashAlg> {
+        if algorithm != "ssh-rsa" {
+            return None;
+        }
+        if self.0.is_none() {
+            self.0 = Some(handle.best_supported_rsa_hash().await.ok().flatten().flatten());
+        }
+        self.0.flatten()
     }
-    handle.best_supported_rsa_hash().await.ok().flatten().flatten()
 }
 
 /// Where the Windows OpenSSH agent service listens.
@@ -153,6 +167,7 @@ async fn try_agent<H: Handler>(
     handle: &mut Handle<H>,
     user: &str,
     remaining: &mut Option<Vec<MethodKind>>,
+    rsa_hash: &mut RsaHash,
 ) -> bool {
     let Some(mut agent) = connect_agent().await else { return false };
     let Ok(identities) = agent.request_identities().await else { return false };
@@ -160,7 +175,7 @@ async fn try_agent<H: Handler>(
     for identity in identities {
         let result = match identity {
             AgentIdentity::PublicKey { key, .. } => {
-                let hash_alg = rsa_hash_for(handle, key.algorithm().as_str()).await;
+                let hash_alg = rsa_hash.pick(handle, key.algorithm().as_str()).await;
                 handle.authenticate_publickey_with(user, key, hash_alg, &mut agent).await
             }
             AgentIdentity::Certificate { certificate, .. } => {

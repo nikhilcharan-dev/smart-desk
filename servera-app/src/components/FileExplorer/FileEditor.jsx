@@ -13,7 +13,6 @@ const PHASES = [
     { label: "Preparing request...", target: 20 },
     { label: "Reading file...",      target: 82 },
     { label: "Decoding content...",  target: 93 },
-    { label: "Initializing editor...", target: 100 },
 ];
 
 function useFileProgress() {
@@ -23,14 +22,13 @@ function useFileProgress() {
     const currentRef = useRef(0);
     const targetRef = useRef(0);
 
-    const animateTo = useCallback((target, onDone) => {
+    const animateTo = useCallback((target) => {
         targetRef.current = target;
         const step = () => {
             const diff = targetRef.current - currentRef.current;
             if (diff <= 0.1) {
                 currentRef.current = targetRef.current;
                 setProgress(Math.round(currentRef.current));
-                if (onDone) onDone();
                 return;
             }
             // Ease-out: move 8% of remaining distance each frame
@@ -47,14 +45,9 @@ function useFileProgress() {
         animateTo(PHASES[phase].target);
     }, [animateTo]);
 
-    const advanceToWithDone = useCallback((phase, onDone) => {
-        setPhaseIndex(phase);
-        animateTo(PHASES[phase].target, onDone);
-    }, [animateTo]);
-
     useEffect(() => () => { if (rafRef.current) cancelAnimationFrame(rafRef.current); }, []);
 
-    return { progress, phaseLabel: PHASES[phaseIndex]?.label ?? "", advanceTo, advanceToWithDone };
+    return { progress, phaseLabel: PHASES[phaseIndex]?.label ?? "", advanceTo };
 }
 
 export default function FileEditor({ file, mode, onClose, onSaveSuccess }) {
@@ -66,7 +59,7 @@ export default function FileEditor({ file, mode, onClose, onSaveSuccess }) {
     const [dirty, setDirty] = useState(false);
     const [confirmClose, setConfirmClose] = useState(false);
     const [language, setLanguage] = useState("plaintext");
-    const { progress, phaseLabel, advanceTo, advanceToWithDone } = useFileProgress();
+    const { progress, phaseLabel, advanceTo } = useFileProgress();
     // Original line-ending style of the loaded file — preserved on save so
     // Monaco's platform-default EOL (CRLF on Windows) never gets baked into
     // remote text files that were LF (e.g. Linux configs, shebangs).
@@ -113,13 +106,13 @@ export default function FileEditor({ file, mode, onClose, onSaveSuccess }) {
                 const bytes = await Promise.race([invoke(command, args), timeoutPromise]);
 
                 if (!bytes) throw new Error("No data received from file");
-                if (bytes.length > 5 * 1024 * 1024) throw new Error("File is too large (>5MB) to open in the editor.");
+                const raw = new Uint8Array(bytes);
+                if (raw.length > 5 * 1024 * 1024) throw new Error("File is too large (>5MB) to open in the editor.");
 
-                console.log(`[FileEditor] Received ${bytes.length} bytes for ${file.name}`);
+                console.log(`[FileEditor] Received ${raw.length} bytes for ${file.name}`);
 
                 // Phase 2 → 93%: decoding
                 advanceTo(2);
-                const raw = new Uint8Array(bytes);
 
                 // Refuse binary files — TextDecoder silently replaces invalid
                 // UTF-8 with U+FFFD, and saving would write that back as
@@ -152,8 +145,8 @@ export default function FileEditor({ file, mode, onClose, onSaveSuccess }) {
                 setContent(text);
                 setLanguage(detectLanguage(file.name));
 
-                // Phase 3 → 100%: animate to completion, then reveal editor
-                advanceToWithDone(3, () => setLoading(false));
+                // Show it now: running the bar to 100% first only adds a wait.
+                setLoading(false);
             } catch (err) {
                 console.error("Failed to load file:", err);
                 setError(formatRemoteError(err, `Opening ${file.name}`));

@@ -5,6 +5,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { X } from 'lucide-react';
 import "@xterm/xterm/css/xterm.css";
+import { followSize } from '../../utils/terminal';
+import { enableGpuRenderer, predictEcho } from '../../utils/terminalSpeed';
 import { isVaultShortcut, acceptTerminalPastes } from '../../utils/shortcuts';
 import './TerminalPane.css';
 
@@ -34,7 +36,9 @@ export default function TerminalPane({ sessionId, profile, isActive, onFocus, on
                 cyan: "#06b6d4",
                 white: "#e8edf5",
             },
+            allowProposedApi: true, // decorations, for predictEcho
         });
+        const echo = predictEcho(term);
 
         const fitAddon = new FitAddon();
         term.loadAddon(fitAddon);
@@ -42,6 +46,7 @@ export default function TerminalPane({ sessionId, profile, isActive, onFocus, on
 
         if (terminalRef.current) {
             term.open(terminalRef.current);
+            enableGpuRenderer(term);
         }
 
         const handleResize = () => {
@@ -68,11 +73,12 @@ export default function TerminalPane({ sessionId, profile, isActive, onFocus, on
         // promise resolving: an unmount in that window used to leave `unlisten`
         // undefined, so the handler stayed attached for the rest of the session.
         listen(`ssh-output:${sessionId}`, (e) => {
-            term.write(e.payload);
+            term.write(e.payload, echo.settle);
         }).then(fn => { if (cancelled) fn(); else unlisten = fn; });
 
         // Handle user input
         term.onData(data => {
+            echo.input(data);
             invoke("send_ssh_input", { sessionId, input: data })
                 .catch(err => {
                     term.write(`\r\n\x1b[31m[Error] ${err}\x1b[0m\r\n`);
@@ -106,7 +112,9 @@ export default function TerminalPane({ sessionId, profile, isActive, onFocus, on
             if (e.key === 'v' || e.key === 'V') {
                 e.preventDefault();
                 navigator.clipboard.readText().then(text => {
-                    if (text) invoke("send_ssh_input", { sessionId, input: text });
+                    if (!text) return;
+                    echo.input(text);
+                    invoke("send_ssh_input", { sessionId, input: text });
                 }).catch(() => {});
                 return false;
             }
@@ -118,14 +126,16 @@ export default function TerminalPane({ sessionId, profile, isActive, onFocus, on
 
         // Initial fit
         setTimeout(handleResize, 150);
-        const resizeObserver = new ResizeObserver(() => handleResize());
-        if (terminalRef.current) resizeObserver.observe(terminalRef.current);
+        const stopFollowing = terminalRef.current
+            ? followSize(terminalRef.current, term, fitAddon, sessionId)
+            : null;
 
         return () => {
             stopPastes();
             cancelled = true;
             unlisten && unlisten();
-            resizeObserver.disconnect();
+            stopFollowing?.();
+            echo.dispose();
             term.dispose();
         };
     }, [sessionId]);

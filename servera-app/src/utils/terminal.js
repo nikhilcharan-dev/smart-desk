@@ -30,6 +30,31 @@ export function fitAndResize(fitAddon, sessionId = MAIN_SESSION_ID) {
     }
 }
 
+/**
+ * Keep `term` fitted to `el` while it changes size. A drag or the drawer's
+ * slide resizes it every frame, so this acts at most every 50 ms and only
+ * tells the server when the number of rows or columns really changed.
+ * @returns {() => void} stop observing
+ */
+export function followSize(el, term, fitAddon, sessionId) {
+    let timer = null;
+    const refit = () => {
+        timer = null;
+        const dims = fitAddon.proposeDimensions();
+        if (!(dims?.cols > 0 && dims.rows > 0)) return; // hidden, or not open yet
+        if (dims.cols === term.cols && dims.rows === term.rows) return;
+        fitAndResize(fitAddon, sessionId);
+    };
+    const observer = new ResizeObserver(() => {
+        timer ??= setTimeout(refit, 50);
+    });
+    observer.observe(el);
+    return () => {
+        clearTimeout(timer);
+        observer.disconnect();
+    };
+}
+
 /** Strip ANSI escape codes for clean text matching */
 export function stripAnsi(str) {
     return str.replace(

@@ -109,7 +109,13 @@ export default function CloudBrowser({ active, url, onClose, onCreateTunnel }) {
         const observer = new ResizeObserver(() => syncBounds());
         observer.observe(containerRef.current);
         window.addEventListener("resize", syncBounds);
+        // Opening the sidebar slides the page aside: the browser is a native
+        // window over it, so it has to be told to follow.
+        const page = containerRef.current.closest(".app-main");
+        const onSlid = (e) => { if (e.target === page) syncBounds(); };
+        page?.addEventListener("transitionend", onSlid);
         return () => {
+            page?.removeEventListener("transitionend", onSlid);
             observer.disconnect();
             window.removeEventListener("resize", syncBounds);
         };

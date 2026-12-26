@@ -36,6 +36,10 @@ ipnet = "2"
 aes-gcm = "0.10"
 rand = "0.8"
 
+# To notice the page's process crashing. The version wry uses, which has to match.
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.38"
+
 # Only the `#[ignore]`d live tests use these (src/russh_client_features_live_test.rs):
 # `futures` to feed russh's in-process ssh-agent a stream of pipe connections,
 # `sha2` to compare transferred files byte for byte. Both are already in the tree.

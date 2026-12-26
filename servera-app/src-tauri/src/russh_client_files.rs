@@ -140,8 +140,7 @@ impl RusshExecConn {
     /// Open an SFTP subsystem on a fresh channel of this connection.
     async fn open_sftp(&self, bulk: bool) -> Result<SftpSession, String> {
         let channel = self
-            .handle
-            .channel_open_session()
+            .session_channel()
             .await
             .map_err(|e| format!("Could not open an SFTP channel: {e}"))?;
         channel

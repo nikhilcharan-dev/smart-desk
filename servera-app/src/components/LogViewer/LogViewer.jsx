@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { memo, useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { MAIN_SESSION_ID } from '../../utils/terminal';
@@ -26,6 +26,22 @@ function classifyLine(line) {
     if (lower.includes('debug')) return 'debug';
     return '';
 }
+
+/** One log line. Memoized: a live log appends to thousands already on screen. */
+const LogLine = memo(function LogLine({ line }) {
+    return (
+        <div className={`lv-line ${line.cls}`}>
+            <span className="lv-line-num">{line.id + 1}</span>
+            <span className="lv-line-text">{line.text}</span>
+        </div>
+    );
+});
+
+/** Lines as kept in state. `id` is the line's number, counting from `from`. */
+const toLines = (texts, from = 0) => texts.map((text, i) => ({ id: from + i, text, cls: classifyLine(text) }));
+
+/** How often a live stream reaches the screen, in ms. */
+const STREAM_FLUSH_MS = 50;
 
 function RemoteFilePicker({ onSelect, onClose }) {
     const [currentPath, setCurrentPath] = useState('/');
@@ -179,33 +195,59 @@ export default function LogViewer({ profileId, ip, user, port, password, private
     const streamUnlistenRef = useRef(null);
     const MAX_STREAM_LINES = 2000;
 
+    const appendLines = useCallback((texts) => {
+        setLines(prev => {
+            const next = [...prev, ...toLines(texts, prev.length ? prev[prev.length - 1].id + 1 : 0)];
+            return next.length > MAX_STREAM_LINES ? next.slice(-MAX_STREAM_LINES) : next;
+        });
+    }, []);
+
+    const filtered = useMemo(() => {
+        const q = filter.toLowerCase();
+        return q ? lines.filter(l => l.text.toLowerCase().includes(q)) : lines;
+    }, [lines, filter]);
+
     const listRef = useRef(null);
     const pausedLinesRef = useRef([]);
 
     // Stop any active stream
-    const stopStream = useCallback(async () => {
-        if (streamIdRef.current) {
-            try { await invoke('stop_log_stream', { streamId: streamIdRef.current }); } catch { /* best-effort teardown — stream is being discarded anyway */ }
-            streamIdRef.current = null;
-        }
+    const stopStream = useCallback(() => {
+        const sid = streamIdRef.current;
+        streamIdRef.current = null;
         if (streamUnlistenRef.current) {
             streamUnlistenRef.current();
             streamUnlistenRef.current = null;
         }
         setStreaming(false);
+        // Best effort: the stream is being discarded anyway.
+        if (sid) invoke('stop_log_stream', { streamId: sid }).catch(() => {});
     }, []);
 
     // Start a live stream for the current log path
     const startStream = useCallback(async (path) => {
-        await stopStream();
+        stopStream();
         const sid = `logstream-${Date.now()}`;
         streamIdRef.current = sid;
         setStreaming(true);
+
+        // A busy log arrives in hundreds of small pieces a second; they are
+        // collected and shown together.
+        let waiting = [];
+        let flushTimer = null;
+        const flush = () => {
+            clearTimeout(flushTimer);
+            flushTimer = null;
+            if (waiting.length === 0) return;
+            const texts = waiting;
+            waiting = [];
+            appendLines(texts);
+        };
 
         // Listen for stream data
         const unlisten = await listen(`log-stream:${sid}`, (event) => {
             const data = event.payload;
             if (data === '__EOF__') {
+                flush();
                 // The stream ended by itself (rotated file, removed path, a
                 // read the host refused). Tear the rest down rather than just
                 // flipping the flag — leaving streamIdRef and the Tauri
@@ -216,15 +258,21 @@ export default function LogViewer({ profileId, ip, user, port, password, private
             // A PTY-backed stream ends its lines with \r\n.
             const newLines = data.split(/\r?\n/).filter(l => l.length > 0);
             if (newLines.length > 0) {
-                setLines(prev => {
-                    const combined = [...prev, ...newLines];
-                    return combined.length > MAX_STREAM_LINES
-                        ? combined.slice(-MAX_STREAM_LINES)
-                        : combined;
-                });
+                waiting = waiting.concat(newLines).slice(-MAX_STREAM_LINES);
+                flushTimer ??= setTimeout(flush, STREAM_FLUSH_MS);
             }
         });
-        streamUnlistenRef.current = unlisten;
+        // Stopped while the listener was being registered.
+        if (streamIdRef.current !== sid) {
+            unlisten();
+            return;
+        }
+        streamUnlistenRef.current = () => {
+            // What is still waiting belongs to the log being left.
+            clearTimeout(flushTimer);
+            waiting = [];
+            unlisten();
+        };
 
         try {
             await invoke('start_log_stream', {
@@ -241,10 +289,18 @@ export default function LogViewer({ profileId, ip, user, port, password, private
                 profileId: profileId || null,
             });
         } catch (err) {
-            setLines(prev => [...prev, `Stream error: ${err}`]);
-            setStreaming(false);
+            if (streamIdRef.current === sid) {
+                appendLines([`Stream error: ${err}`]);
+                stopStream();
+            }
+            return;
         }
-    }, [ip, user, port, password, privateKey, proxyJump, profileId, stopStream]);
+        // Stopped while the backend was still opening it: that stop found
+        // nothing registered yet, so end it now that it is.
+        if (streamIdRef.current !== sid) {
+            invoke('stop_log_stream', { streamId: sid }).catch(() => {});
+        }
+    }, [ip, user, port, password, privateKey, proxyJump, profileId, stopStream, appendLines]);
 
     // Cleanup stream on unmount or path change
     useEffect(() => {
@@ -288,7 +344,7 @@ export default function LogViewer({ profileId, ip, user, port, password, private
                 sessionId: MAIN_SESSION_ID, readOnly: true,
                 command
             });
-            const newLines = output.split('\n').filter(l => l.trim());
+            const newLines = toLines(output.split('\n').filter(l => l.trim()));
             if (paused) {
                 pausedLinesRef.current = newLines;
             } else {
@@ -297,7 +353,7 @@ export default function LogViewer({ profileId, ip, user, port, password, private
         } catch (err) {
             // The backend already tried to elevate this read; what reaches here
             // is why that could not happen.
-            setLines([formatRemoteError(err, `Reading ${path}`)]);
+            setLines(toLines([formatRemoteError(err, `Reading ${path}`)]));
         } finally {
             setLoading(false);
         }
@@ -377,7 +433,7 @@ export default function LogViewer({ profileId, ip, user, port, password, private
         setAiAnalysis({ text: '', loading: true, error: null });
 
         // Grab the last 50 lines (or filtered lines) to not overwhelm context
-        const contextLines = (filter ? filtered : lines).slice(-50).join('\n');
+        const contextLines = filtered.slice(-50).map(l => l.text).join('\n');
 
         const prompt = `You are a DevOps expert. Analyze these server logs and identify any issues, warnings, or anomalies. Provide a concise summary and, if applicable, a fix.
         
@@ -413,10 +469,6 @@ ${contextLines}`;
         }
     };
 
-    const filtered = lines.filter(l => {
-        if (!filter) return true;
-        return l.toLowerCase().includes(filter.toLowerCase());
-    });
 
     return (
         <div className="lv-container">
@@ -531,15 +583,7 @@ ${contextLines}`;
             )}
 
             <div className="lv-log" ref={listRef}>
-                {filtered.map((line, i) => {
-                    const cls = classifyLine(line);
-                    return (
-                        <div key={i} className={`lv-line ${cls}`}>
-                            <span className="lv-line-num">{i + 1}</span>
-                            <span className="lv-line-text">{line}</span>
-                        </div>
-                    );
-                })}
+                {filtered.map(line => <LogLine key={line.id} line={line} />)}
                 {filtered.length === 0 && !loading && (
                     <div className="lv-empty">No log lines to display</div>
                 )}
