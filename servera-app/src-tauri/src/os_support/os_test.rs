@@ -56,6 +56,7 @@ up 2 hours, 30 minutes
               total        used        free      shared  buff/cache   available
 Mem:           8192        4096        2048         100        2048        3072
 ---
+Filesystem      Size  Used Avail Use% Mounted on
 /dev/sda1        50G        10G        40G    20% /
 ---
 PRETTY_NAME="Ubuntu 22.04 LTS"

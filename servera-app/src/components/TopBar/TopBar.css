@@ -1,16 +1,19 @@
 .topbar {
     height: 34px;
     flex-shrink: 0;
-    display: flex;
+    display: grid;
+    /* Equal sides keep the search bar in the middle of the window, whatever
+       is on either side of it. */
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center;
-    justify-content: space-between;
-    padding: 0 0 0 12px;
+    gap: 12px;
     background: #080a0f;
     border-bottom: 1px solid #1f2532;
     z-index: 30;
 }
 
 .topbar-left {
+    padding-left: 12px;
     display: flex;
     align-items: center;
     min-width: 0;
@@ -106,14 +109,22 @@
     position: relative;
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     height: 100%;
     gap: 4px;
 }
 
+/* Beside the tools, not pushed away from them. */
+.topbar-right .window-controls {
+    margin-left: 0;
+}
+
 .topbar-cmd-btn {
+    font-family: var(--font-ui);
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
+    width: clamp(170px, 28vw, 400px);
     background: rgba(255, 255, 255, 0.04);
     border: 1px solid rgba(255, 255, 255, 0.08);
     color: #8b92ad;
@@ -132,6 +143,8 @@
 }
 
 .topbar-cmd-text {
+    flex: 1;
+    text-align: left;
     font-size: 11px;
 }
 
@@ -186,6 +199,18 @@
 
 .topbar-icon-btn.error {
     color: #f85149;
+}
+
+/* Room on the right, so it is not hit when reaching for the window buttons. */
+.topbar-disconnect {
+    margin: 0 8px 0 4px;
+    background: rgba(239, 68, 68, 0.12);
+    color: #f87171;
+}
+
+.topbar-disconnect:hover {
+    background: rgba(239, 68, 68, 0.28);
+    color: #fecaca;
 }
 
 .topbar-popover {

@@ -32,25 +32,52 @@ function ProcBar({ value, color }) {
 }
 
 export default function Dashboard({ user, ip, profileName, active = true }) {
-    const [stats, setStats] = useState({ os: "Loading...", uptime: "Loading...", kernel: "", arch: "", cpuCores: 0, disks: [], isVirt: false });
+    const [stats, setStats] = useState({ os: "Loading...", uptime: "Loading...", kernel: "", arch: "", cpuCores: 0, disks: [] });
     const [history, setHistory] = useState([]);
     const [liveStats, setLiveStats] = useState({ cpuPct: 0, memPct: 0, memUsedStr: "0MB", memTotalStr: "0MB", rxSpeed: 0, txSpeed: 0, temp: "N/A" });
     const [topProcs, setTopProcs] = useState([]);
     const [refreshing, setRefreshing] = useState(false);
     const [initialLoad, setInitialLoad] = useState(true);
     const [entered, setEntered] = useState(false);
+    const [probedTemp, setProbedTemp] = useState(null);
+    const [isVirt, setIsVirt] = useState(false);
 
     const prevNetRef = useRef(null);
     const isFetchingRef = useRef(false);
 
-    // Per-host facts that cost an extra round-trip each to learn but never
-    // change while connected. `thermal` records whether this host exposes a
-    // readable sensor at all; on a VM it does not, and re-asking every 5s was
-    // two wasted commands per tick forever.
-    const hostProbeRef = useRef({ thermal: "unknown", virtChecked: false, isVirt: false });
+    // Asked at most once per host, and only when the metrics came back without
+    // a temperature: whether some other sensor has one (`sensor`: keep reading
+    // it), and whether there is none because the host is virtual.
+    const hostProbeRef = useRef({ asked: false, sensor: false });
     useEffect(() => {
-        hostProbeRef.current = { thermal: "unknown", virtChecked: false, isVirt: false };
+        hostProbeRef.current = { asked: false, sensor: false };
     }, [user, ip]);
+
+    // Runs beside the metrics, never in front of them: the dashboard is already
+    // on screen when these answer.
+    const probeTemperature = useCallback(async () => {
+        const probe = hostProbeRef.current;
+        if (probe.asked && !probe.sensor) return;
+        const first = !probe.asked;
+        probe.asked = true;
+        const read = (command) => invoke("exec_ssh_command", { sessionId: MAIN_SESSION_ID, readOnly: true, command });
+
+        const readSensor = async () => {
+            const out = await read("cat /sys/devices/virtual/thermal/thermal_zone*/temp 2>/dev/null || cat /sys/class/hwmon/*/temp*_input 2>/dev/null | head -1 || echo ''");
+            const n = parseFloat(out.trim());
+            probe.sensor = !isNaN(n) && !isNaN(Number(out.trim()));
+            if (probe.sensor && probe === hostProbeRef.current) {
+                setProbedTemp(`${(n > 1000 ? n / 1000 : n).toFixed(1)}\u00b0C`);
+            }
+        };
+        const readVirt = async () => {
+            const out = await read("systemd-detect-virt 2>/dev/null || ([ -f /proc/cpuinfo ] && grep -qE 'hypervisor|QEMU|KVM|Xen|VMware|VirtualBox' /proc/cpuinfo && echo 'vm' || echo 'none')");
+            const kind = out.trim().toLowerCase();
+            if (probe === hostProbeRef.current) setIsVirt(!!kind && kind !== "none");
+        };
+        // Both are optional: many hosts expose neither.
+        await Promise.allSettled(first ? [readSensor(), readVirt()] : [readSensor()]);
+    }, []);
 
     // Trigger entry animation after mount
     useEffect(() => {
@@ -96,54 +123,9 @@ export default function Dashboard({ user, ip, profileName, active = true }) {
             } else {
                 const rm = await invoke("get_standard_metrics", { sessionId: MAIN_SESSION_ID });
 
-                // If temp is N/A, try direct fallback + detect virtualization.
-                // Both answers are per-host and effectively static, so they are
-                // learned once instead of on every 5s tick.
-                let tempVal = rm.temp;
-                let isVirt = hostProbeRef.current.isVirt;
-                if (!tempVal || tempVal === "N/A") {
-                    // Only ask for the sensor while it might still answer. Once
-                    // a host has shown it exposes none, this probe is skipped
-                    // for the rest of the session.
-                    if (hostProbeRef.current.thermal !== "unavailable") {
-                        try {
-                            const fallback = await invoke("exec_ssh_command", {
-                                sessionId: MAIN_SESSION_ID, readOnly: true,
-                                command: "cat /sys/devices/virtual/thermal/thermal_zone*/temp 2>/dev/null || cat /sys/class/hwmon/*/temp*_input 2>/dev/null | head -1 || echo ''"
-                            });
-                            const v = fallback.trim();
-                            if (v && !isNaN(Number(v))) {
-                                const n = Number(v);
-                                tempVal = n > 1000 ? `${(n / 1000).toFixed(1)}°C` : `${n.toFixed(1)}°C`;
-                                hostProbeRef.current.thermal = "available";
-                            } else {
-                                hostProbeRef.current.thermal = "unavailable";
-                            }
-                        } catch {
-                            /* temperature is optional — many VMs/cloud hosts expose no thermal zone */
-                            hostProbeRef.current.thermal = "unavailable";
-                        }
-                    }
-                    // Whether the host is virtualized cannot change under us,
-                    // so this runs exactly once per connection.
-                    if ((!tempVal || tempVal === "N/A") && !hostProbeRef.current.virtChecked) {
-                        hostProbeRef.current.virtChecked = true;
-                        try {
-                            const virtCheck = await invoke("exec_ssh_command", {
-                                sessionId: MAIN_SESSION_ID, readOnly: true,
-                                command: "systemd-detect-virt 2>/dev/null || ([ -f /proc/cpuinfo ] && grep -qE 'hypervisor|QEMU|KVM|Xen|VMware|VirtualBox' /proc/cpuinfo && echo 'vm' || echo 'none')"
-                            });
-                            const vt = virtCheck.trim().toLowerCase();
-                            if (vt && vt !== "none" && vt !== "") hostProbeRef.current.isVirt = true;
-                        } catch { /* virtualization hint is optional — ignore probe failures */ }
-                        isVirt = hostProbeRef.current.isVirt;
-                    }
-                }
-
                 setStats({
                     os: rm.os_name, uptime: rm.uptime,
                     kernel: rm.kernel || "", arch: rm.arch || "", cpuCores: rm.cpu_cores || 0,
-                    isVirt,
                     disks: rm.disk_usage.map(d => ({
                         mount: d.mount, pct: d.pct,
                         usedGB: d.used_gb.toFixed(1), totalGB: d.total_gb.toFixed(1),
@@ -172,7 +154,7 @@ export default function Dashboard({ user, ip, profileName, active = true }) {
                 setLiveStats({
                     cpuPct: Math.round(cpuPct), memPct: Math.round(rm.mem_pct),
                     memUsedStr: memUsed, memTotalStr: memTotal,
-                    rxSpeed: Math.max(0, rxSpeed), txSpeed: Math.max(0, txSpeed), temp: tempVal
+                    rxSpeed: Math.max(0, rxSpeed), txSpeed: Math.max(0, txSpeed), temp: rm.temp
                 });
 
                 const nowTime = new Date().toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -182,6 +164,8 @@ export default function Dashboard({ user, ip, profileName, active = true }) {
                 });
 
                 setTopProcs(rm.top_processes.map((p, i) => ({ id: i, pid: p.pid, cpu: p.cpu_pct, mem: p.mem_pct, name: p.name })));
+
+                if (!rm.temp || rm.temp === "N/A") probeTemperature();
             }
         } catch (err) {
             console.error("Failed to fetch stats:", err);
@@ -190,7 +174,7 @@ export default function Dashboard({ user, ip, profileName, active = true }) {
             setRefreshing(false);
             setInitialLoad(false);
         }
-    }, [user]);
+    }, [user, probeTemperature]);
 
     // Polls only while the Analytics Hub is the visible tab. The metrics blob is
     // a dozen commands per tick, so leaving it running behind File Explorer was
@@ -198,6 +182,7 @@ export default function Dashboard({ user, ip, profileName, active = true }) {
     usePolling(fetchStats, 5000, active);
 
     const getColor = (v) => v > 80 ? "#ef4444" : v > 60 ? "#f59e0b" : "#4f8fff";
+    const temp = liveStats.temp && liveStats.temp !== "N/A" ? liveStats.temp : probedTemp;
     const primaryDisk = stats.disks[0] || { mount: "/", pct: 0, usedGB: "0", totalGB: "0" };
 
     return (
@@ -374,10 +359,10 @@ export default function Dashboard({ user, ip, profileName, active = true }) {
                     <div className="db-qi-icon" style={{ background: 'rgba(245,158,11,0.08)', color: '#f59e0b' }}><Thermometer size={18} /></div>
                     <div className="db-qi-info">
                         <span className="db-qi-label">Temperature</span>
-                        {liveStats.temp && liveStats.temp !== "N/A" ? (
-                            <span className="db-qi-value" style={{ color: '#f59e0b' }}>{liveStats.temp}</span>
+                        {temp ? (
+                            <span className="db-qi-value" style={{ color: '#f59e0b' }}>{temp}</span>
                         ) : (
-                            <span className="db-qi-value db-qi-na">{stats.isVirt ? "Virtualized" : "N/A"}</span>
+                            <span className="db-qi-value db-qi-na">{isVirt ? "Virtualized" : "N/A"}</span>
                         )}
                     </div>
                 </div>

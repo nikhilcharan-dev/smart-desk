@@ -160,13 +160,14 @@ export default function ConnectionHub({ isEntering, setConnected, setUser: setGl
     // Live WireGuard status pushed from the backend (starting/active/restarting/etc.)
     useEffect(() => {
         let unlisten;
+        let cancelled = false;
         listen("tunnel-status", (e) => {
             if (e.payload?.type === "wireguard") {
                 setWgStatus(e.payload.status === "stopped" ? null : e.payload);
                 loadTunnels();
             }
-        }).then(fn => (unlisten = fn));
-        return () => { if (unlisten) unlisten(); };
+        }).then(fn => { if (cancelled) fn(); else unlisten = fn; });
+        return () => { cancelled = true; if (unlisten) unlisten(); };
     }, []);
 
     const loadTunnels = async () => {

@@ -3,25 +3,28 @@ use super::traits::{SystemMonitor, SystemMetrics, DiskInfo, ProcessInfo};
 pub struct LinuxMonitor;
 
 impl SystemMonitor for LinuxMonitor {
+    /// Runs on the server every few seconds while the dashboard is open, so it
+    /// is written to start as few processes as it can: `read` and `case` are the
+    /// shell's own, where `cat` and `grep` are a process each.
     fn gather_stats_cmd(&self) -> String {
         r#"
             uptime -p;
             echo "---";
             free -m;
             echo "---";
-            df -h / | tail -1;
+            df -h /;
             echo "---";
-            grep PRETTY_NAME /etc/os-release;
+            while IFS= read -r __l; do case "$__l" in PRETTY_NAME=*) echo "$__l"; break;; esac; done < /etc/os-release;
             echo "---";
-            cat /proc/stat | grep '^cpu ';
+            read -r __l < /proc/stat; echo "$__l";
             echo "---";
-            cat /proc/net/dev | grep -E 'eth|en|wl|veth' | sort -k2 -nr | head -n 1;
+            awk '/eth|en|wl|veth/ && $2+0 >= m { m = $2+0; l = $0 } END { print l }' /proc/net/dev;
             echo "---";
             ps -e -o pid,pcpu,pmem,comm --sort=-pcpu | head -n 10;
             echo "---";
-            __t=""; for __f in /sys/class/thermal/thermal_zone*/temp /sys/class/hwmon/hwmon*/temp1_input /sys/devices/platform/coretemp.*/hwmon/hwmon*/temp1_input; do if [ -r "$__f" ] 2>/dev/null; then __t=$(cat "$__f" 2>/dev/null); [ -n "$__t" ] && break; fi; done; if [ -z "$__t" ]; then __t=$(sensors 2>/dev/null | grep -m1 -oE '[+-]?[0-9]+\.[0-9]+' | head -1); [ -n "$__t" ] && __t="${__t}C"; fi; if [ -z "$__t" ]; then __t=$(vcgencmd measure_temp 2>/dev/null | grep -oE '[0-9]+\.[0-9]+'); [ -n "$__t" ] && __t="${__t}C"; fi; echo "${__t:-N/A}";
+            __t=""; for __f in /sys/class/thermal/thermal_zone*/temp /sys/class/hwmon/hwmon*/temp1_input /sys/devices/platform/coretemp.*/hwmon/hwmon*/temp1_input; do if [ -r "$__f" ]; then read -r __t < "$__f"; [ -n "$__t" ] && break; fi; done 2>/dev/null; if [ -z "$__t" ] && command -v sensors >/dev/null 2>&1; then __t=$(sensors 2>/dev/null | grep -m1 -oE '[+-]?[0-9]+\.[0-9]+' | head -1); [ -n "$__t" ] && __t="${__t}C"; fi; if [ -z "$__t" ] && command -v vcgencmd >/dev/null 2>&1; then __t=$(vcgencmd measure_temp 2>/dev/null | grep -oE '[0-9]+\.[0-9]+'); [ -n "$__t" ] && __t="${__t}C"; fi; echo "${__t:-N/A}";
             echo "---";
-            uname -r;
+            read -r __l < /proc/sys/kernel/osrelease; echo "$__l";
             echo "---";
             uname -m;
             echo "---";
@@ -37,7 +40,8 @@ impl SystemMonitor for LinuxMonitor {
 
         let uptime = blocks[0].replace("up ", "");
         let free_raw = blocks[1];
-        let df_raw = blocks[2];
+        // The last line: `df` prints a header first.
+        let df_raw = blocks[2].lines().last().unwrap_or("");
         let os_raw = blocks[3];
         let _stat_raw = blocks[4];
         let net_raw = blocks[5];

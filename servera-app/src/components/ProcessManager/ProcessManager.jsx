@@ -1,10 +1,37 @@
-import { useState, useEffect } from 'react';
+import { memo, useState, useEffect, useMemo, useCallback, useDeferredValue } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { MAIN_SESSION_ID } from '../../utils/terminal';
 import { formatRemoteError } from '../../utils/errors';
 import { usePolling } from '../../hooks/usePolling';
 import { Cpu, RefreshCw, Search, X, Skull, ArrowUpDown, Pause, Play } from 'lucide-react';
 import './ProcessManager.css';
+
+/** One process. Re-rendered only when one of its values changed: a refresh
+    replaces every object in the list, but few of the numbers in it. */
+const ProcessRow = memo(function ProcessRow({ pid, user, cpu, mem, command, onKill }) {
+    return (
+        <tr className={cpu > 50 ? 'high-cpu' : ''}>
+            <td className="mono">{pid}</td>
+            <td>{user || '-'}</td>
+            <td>
+                <span className={`cpu-badge ${cpu > 80 ? 'critical' : cpu > 50 ? 'warn' : 'ok'}`}>
+                    {cpu.toFixed(1)}%
+                </span>
+            </td>
+            <td>
+                <span className={`mem-badge ${mem > 80 ? 'critical' : mem > 50 ? 'warn' : 'ok'}`}>
+                    {mem.toFixed(1)}%
+                </span>
+            </td>
+            <td className="cmd-cell" title={command}>{command}</td>
+            <td>
+                <button className="pm-kill-btn" onClick={() => onKill(pid)} title={`Kill PID ${pid}`}>
+                    <Skull size={13} />
+                </button>
+            </td>
+        </tr>
+    );
+});
 
 export default function ProcessManager({ active = true }) {
     const [processes, setProcesses] = useState([]);
@@ -15,7 +42,7 @@ export default function ProcessManager({ active = true }) {
     const [sortDir, setSortDir] = useState('desc');
     const [autoRefresh, setAutoRefresh] = useState(false);
 
-    const loadProcesses = async () => {
+    const loadProcesses = useCallback(async () => {
         setLoading(true);
         setError(null);
         try {
@@ -26,17 +53,17 @@ export default function ProcessManager({ active = true }) {
         } finally {
             setLoading(false);
         }
-    };
+    }, []);
 
     useEffect(() => {
         loadProcesses();
-    }, []);
+    }, [loadProcesses]);
 
     // Auto-refresh also stops while this tab is hidden: it used to keep running
     // `ps aux` every 5s from behind whatever view you had switched to.
     usePolling(loadProcesses, 5000, active && autoRefresh);
 
-    const killProcess = async (pid) => {
+    const killProcess = useCallback(async (pid) => {
         try {
             await invoke('kill_process', { sessionId: MAIN_SESSION_ID, pid });
             setTimeout(loadProcesses, 500);
@@ -45,7 +72,7 @@ export default function ProcessManager({ active = true }) {
             // means sudo was unavailable or refused — say which.
             setError(formatRemoteError(err, `Killing PID ${pid}`));
         }
-    };
+    }, [loadProcesses]);
 
     const toggleSort = (key) => {
         if (sortKey === key) {
@@ -56,10 +83,12 @@ export default function ProcessManager({ active = true }) {
         }
     };
 
-    const sorted = [...processes]
+    // Typing in the filter stays responsive while a long list catches up.
+    const query = useDeferredValue(search);
+    const sorted = useMemo(() => processes
         .filter(p => {
-            if (!search) return true;
-            const q = search.toLowerCase();
+            if (!query) return true;
+            const q = query.toLowerCase();
             return p.command.toLowerCase().includes(q) ||
                 (p.user || '').toLowerCase().includes(q) ||
                 p.pid.toString().includes(q);
@@ -72,7 +101,7 @@ export default function ProcessManager({ active = true }) {
             else if (sortKey === 'user') result = (a.user || '').localeCompare(b.user || '');
             else if (sortKey === 'command') result = a.command.localeCompare(b.command);
             return sortDir === 'desc' ? -result : result;
-        });
+        }), [processes, query, sortKey, sortDir]);
 
     const indicator = (key) => sortKey === key ? (sortDir === 'asc' ? ' ↑' : ' ↓') : '';
 
@@ -125,26 +154,7 @@ export default function ProcessManager({ active = true }) {
                     </thead>
                     <tbody>
                         {sorted.map(p => (
-                            <tr key={p.pid} className={p.cpu > 50 ? 'high-cpu' : ''}>
-                                <td className="mono">{p.pid}</td>
-                                <td>{p.user || '-'}</td>
-                                <td>
-                                    <span className={`cpu-badge ${p.cpu > 80 ? 'critical' : p.cpu > 50 ? 'warn' : 'ok'}`}>
-                                        {p.cpu.toFixed(1)}%
-                                    </span>
-                                </td>
-                                <td>
-                                    <span className={`mem-badge ${p.mem > 80 ? 'critical' : p.mem > 50 ? 'warn' : 'ok'}`}>
-                                        {p.mem.toFixed(1)}%
-                                    </span>
-                                </td>
-                                <td className="cmd-cell" title={p.command}>{p.command}</td>
-                                <td>
-                                    <button className="pm-kill-btn" onClick={() => killProcess(p.pid)} title={`Kill PID ${p.pid}`}>
-                                        <Skull size={13} />
-                                    </button>
-                                </td>
-                            </tr>
+                            <ProcessRow key={p.pid} pid={p.pid} user={p.user} cpu={p.cpu} mem={p.mem} command={p.command} onKill={killProcess} />
                         ))}
                     </tbody>
                 </table>

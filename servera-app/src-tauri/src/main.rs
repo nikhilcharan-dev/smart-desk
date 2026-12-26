@@ -273,6 +273,13 @@ async fn open_session(
     Ok((fingerprint, remote_os))
 }
 
+// A command that is not `async` runs on the UI thread and freezes the window
+// until it returns, so anything touching the disk, the keyring or another
+// program is marked `#[tauri::command(async)]`. Two kinds stay on the UI thread
+// on purpose, because it runs them one at a time and in order: terminal input
+// (keystrokes must not overtake each other), and the commands that load, change
+// and save a store (two at once would lose one of the changes).
+
 /* =========================
    PROFILE COMMANDS
    ========================= */
@@ -313,13 +320,13 @@ fn save_profile(app: AppHandle, profile: Profile, password: Option<String>, sudo
 
 /// Report whether a sudo password is stored for this profile, so the edit form
 /// can show "set" vs "not set" without ever exposing the value itself.
-#[tauri::command]
+#[tauri::command(async)]
 fn has_sudo_password(id: String) -> bool {
     let key_user = format!("profile:{}", id);
     profile_manager::get_password("servera-sudo", &key_user).is_ok()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn load_profiles(app: AppHandle) -> Result<Vec<Profile>, String> {
     ProfileManager::new(&app).load()
 }
@@ -585,8 +592,10 @@ async fn sftp_search(state: State<'_, AppState>, session_id: String, path: Strin
 }
 
 #[tauri::command]
-async fn sftp_read(state: State<'_, AppState>, session_id: String, path: String) -> Result<Vec<u8>, String> {
-    conn_for(&state, &session_id)?.sftp_read(&path).await
+async fn sftp_read(state: State<'_, AppState>, session_id: String, path: String) -> Result<tauri::ipc::Response, String> {
+    // Raw bytes (an ArrayBuffer in the UI): a `Vec<u8>` crosses as a JSON array
+    // of numbers, several times the size of the file.
+    conn_for(&state, &session_id)?.sftp_read(&path).await.map(tauri::ipc::Response::new)
 }
 
 #[tauri::command]
@@ -679,17 +688,17 @@ async fn check_path_exists(state: State<'_, AppState>, session_id: Option<String
    LOCAL FILE COMMANDS
    ========================= */
 
-#[tauri::command]
-fn local_read_file(path: String) -> Result<Vec<u8>, String> {
-    local_ops::read_capped(&path, ssh_client::MAX_EDIT_BYTES)
+#[tauri::command(async)]
+fn local_read_file(path: String) -> Result<tauri::ipc::Response, String> {
+    local_ops::read_capped(&path, ssh_client::MAX_EDIT_BYTES).map(tauri::ipc::Response::new)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn local_write_file(path: String, content: Vec<u8>) -> Result<(), String> {
     local_ops::write_atomic(&path, &content)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn local_list_files(path: String) -> Result<Vec<ssh_client::FileNode>, String> {
     use std::fs;
 
@@ -749,17 +758,17 @@ fn local_list_files(path: String) -> Result<Vec<ssh_client::FileNode>, String> {
     Ok(entries)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn local_create_dir(path: String) -> Result<(), String> {
     std::fs::create_dir_all(path).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn local_create_file(path: String) -> Result<(), String> {
     std::fs::File::create(path).map_err(|e| e.to_string()).map(|_| ())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn local_delete(path: String, is_dir: bool) -> Result<(), String> {
     if is_dir {
         std::fs::remove_dir_all(&path).map_err(|e| e.to_string())
@@ -768,7 +777,7 @@ fn local_delete(path: String, is_dir: bool) -> Result<(), String> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn local_rename(old_path: String, new_path: String) -> Result<(), String> {
     std::fs::rename(old_path, new_path).map_err(|e| e.to_string())
 }
@@ -825,7 +834,7 @@ async fn stream_ai_chat(app: AppHandle, messages: Vec<ChatMessage>, stream_id: O
    AI CONFIG COMMANDS
    ========================= */
 
-#[tauri::command]
+#[tauri::command(async)]
 fn load_ai_config(app: AppHandle) -> AiConfig {
     AiConfigManager::new(&app).load()
 }
@@ -926,7 +935,7 @@ async fn get_local_stats(state: State<'_, AppState>) -> Result<LocalStats, Strin
    SNIPPETS PERSISTENCE
    ========================= */
 
-#[tauri::command]
+#[tauri::command(async)]
 fn load_snippets(app: AppHandle) -> Result<String, String> {
     let config_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
     let snippets_path = config_dir.join("snippets.json");
@@ -949,7 +958,7 @@ fn save_snippets(app: AppHandle, content: String) -> Result<(), String> {
    SECRETS VAULT COMMANDS
    ========================= */
 
-#[tauri::command]
+#[tauri::command(async)]
 fn vault_load_items(app: AppHandle) -> Result<Vec<vault::VaultItem>, String> {
     let mgr = vault::VaultManager::new(&app);
     mgr.load_items()
@@ -973,7 +982,7 @@ fn vault_touch_item(app: AppHandle, id: String) -> Result<(), String> {
     mgr.touch_item(&id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn vault_export_backup(app: AppHandle) -> Result<String, String> {
     let mgr = vault::VaultManager::new(&app);
     mgr.export_backup()
@@ -989,12 +998,12 @@ fn vault_import_backup(app: AppHandle, json_data: String) -> Result<usize, Strin
    SSH CONFIG IMPORT COMMANDS
    ========================= */
 
-#[tauri::command]
+#[tauri::command(async)]
 fn detect_ssh_config_path() -> ssh_config::DetectResult {
     ssh_config::resolver::detect_ssh_config()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn parse_ssh_config(path: String) -> Result<Vec<ssh_config::parser::SshConfigEntry>, String> {
     let mut seen = Vec::new();
     let entries = ssh_config::parser::parse_ssh_config(std::path::Path::new(&path), &mut seen)?;
@@ -1700,13 +1709,13 @@ async fn stop_all_tunnels(app: AppHandle, state: State<'_, AppState>) -> Result<
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn stop_wireguard_gateway(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     wireguard::stop_gateway(&app, &state.wireguard);
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_wireguard_status(state: State<'_, AppState>) -> Option<wireguard::WgStatusPayload> {
     wireguard::get_status(&state.wireguard)
 }
@@ -1839,17 +1848,17 @@ async fn start_tunnels_from_entry(
    VS CODE REMOTE COMMANDS
    ========================= */
 
-#[tauri::command]
+#[tauri::command(async)]
 fn check_vscode_cli() -> bool {
     vscode_remote::check_vscode_cli()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ensure_remote_ssh_extension() -> Result<bool, String> {
     vscode_remote::ensure_remote_ssh_extension()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ensure_ssh_config_host(app: AppHandle, profile_id: String) -> Result<String, String> {
     let mgr = ProfileManager::new(&app);
     let profiles = mgr.load()?;
@@ -1860,7 +1869,7 @@ fn ensure_ssh_config_host(app: AppHandle, profile_id: String) -> Result<String, 
     vscode_remote::ensure_ssh_config_host(profile)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_vscode_remote(alias: String, path: String) -> Result<(), String> {
     vscode_remote::open_vscode_remote(&alias, &path)
 }
@@ -2039,6 +2048,40 @@ fn shutdown_all(app: &AppHandle) {
     wireguard::stop_gateway(app, &state.wireguard);
 }
 
+/// Load the page again when its process has crashed. The app itself goes on
+/// running then, with a dead page in its window and every connection still
+/// open; the new page drops those as it starts (see main.jsx).
+#[cfg(windows)]
+fn reload_after_crash(webview: tauri::webview::PlatformWebview) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+    };
+    /// A page that crashes again this soon would only go on doing so.
+    const AGAIN: std::time::Duration = std::time::Duration::from_secs(10);
+
+    let mut last: Option<std::time::Instant> = None;
+    let handler = webview2_com::ProcessFailedEventHandler::create(Box::new(move |page, args| {
+        let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+        if let Some(args) = &args {
+            unsafe { args.ProcessFailedKind(&mut kind)? };
+        }
+        let looping = last.is_some_and(|t| t.elapsed() < AGAIN);
+        if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED && !looping {
+            last = Some(std::time::Instant::now());
+            if let Some(page) = page {
+                unsafe { page.Reload()? };
+            }
+        }
+        Ok(())
+    }));
+    // Without it the app is as it was before: nothing worth failing over.
+    unsafe {
+        if let Ok(page) = webview.controller().CoreWebView2() {
+            let _ = page.add_ProcessFailed(&handler, &mut 0);
+        }
+    }
+}
+
 /* =========================
    MAIN
    ========================= */
@@ -2047,6 +2090,13 @@ fn main() {
     tauri::Builder::default()
         .manage(AppState::new())
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            #[cfg(windows)]
+            if let Some(window) = app.get_webview_window("main") {
+                window.with_webview(reload_after_crash)?;
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             // SSH
             start_ssh_session,

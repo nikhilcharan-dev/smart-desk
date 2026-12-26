@@ -13,6 +13,13 @@
 //!     -e USER_NAME=mfauser -e USER_PASSWORD=mfapass -e SUDO_ACCESS=true \
 //!     -p 12224:2222 linuxserver/openssh-server:latest
 //!
+//! The image leaves PAM off, which is what asks keyboard-interactive questions,
+//! and refuses forwarding, which the tunnel checks need. Once, then restart both:
+//!
+//!   docker exec servera-russh-mfa sed -i '1i UsePAM yes' /config/sshd/sshd_config
+//!   docker exec servera-russh-test sed -i \
+//!     's/^AllowTcpForwarding no/AllowTcpForwarding yes/' /config/sshd/sshd_config
+//!
 //! `LIVE_ONLY=wg` (run only when named) also needs a WireGuard gateway on the
 //! rig's network, in front of `servera-russh-test`; its section drops large
 //! packets inside it with iptables and removes the rule afterwards:
@@ -22,6 +29,10 @@
 //!     -e PUID=1000 -e PGID=1000 -e TZ=Etc/UTC -e SERVERURL=127.0.0.1 -e SERVERPORT=12251 \
 //!     -e PEERS=1 -e INTERNAL_SUBNET=10.13.13.0 -e ALLOWEDIPS=0.0.0.0/0 \
 //!     -p 12251:51820/udp --network servera-test-net linuxserver/wireguard:latest
+//!
+//! `LIVE_ONLY=latency` (run only when named) counts round trips, so it slows
+//! `servera-russh-test`'s network down while it runs. That needs `tc` in it:
+//! create it with `--cap-add=NET_ADMIN`, then `apk add iproute2-tc`.
 //!
 //! `servera-russh-test` is where nearly everything runs: testuser/testpass,
 //! which has sudo but only with its password. The tests put root-owned fixtures
@@ -333,6 +344,11 @@ pub(super) async fn scenarios(app: AppHandle) {
         Box::pin(wireguard_gateway(&app, &work, &local)).await;
     }
 
+    if only.split(',').any(|s| s.trim() == "latency") {
+        Box::pin(round_trips(&app)).await;
+        Box::pin(few_sessions(&app)).await;
+    }
+
     if want("key") {
         Box::pin(key_auth(&app, &local)).await;
     }
@@ -346,6 +362,88 @@ pub(super) async fn scenarios(app: AppHandle) {
         Box::pin(connection_loss(&app)).await;
     }
     println!("ALL FEATURE CHECKS PASSED");
+}
+
+// ── Round trips ───────────────────────────────────────────────────────────────
+
+/// Undoes what `round_trips` and `few_sessions` do to the container.
+struct Restore(&'static str);
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        sh(TEST, None, self.0);
+    }
+}
+
+/// With 100 ms added to every reply, elapsed time counts round trips: a command
+/// takes one, not the two that opening a channel for it costs, and everything
+/// between logging in and a usable terminal takes about two.
+async fn round_trips(app: &AppHandle) {
+    let (added, out) = sh_status(TEST, None, "tc qdisc replace dev eth0 root netem delay 100ms");
+    assert!(added, "slow the network down: {out}");
+    let _restore = Restore("tc qdisc del dev eth0 root");
+
+    // Logging in alone, to subtract from the whole connect.
+    let target = DialTarget { ip: "127.0.0.1", port: TEST_PORT, user: "testuser", password: Some("testpass"), private_key: None, proxy_jump: None };
+    let t = Instant::now();
+    let bare = ok("bare dial", RusshExecConn::dial(&target, app, "live-rt-bare", None, false)).await;
+    let login_only = t.elapsed();
+
+    // What connecting did before: one step after another.
+    let t = Instant::now();
+    let _ = bounded("uname", run_probe(&bare.handle, "uname -s")).await;
+    let _ = bounded("id", run_probe(&bare.handle, "id -u")).await;
+    let _ping = bounded("ping", open_ping(&bare.handle)).await;
+    let _pty = ok("pty channel", bare.handle.channel_open_session()).await;
+    let before = t.elapsed();
+
+    let t = Instant::now();
+    let conn = login(app, "live-rt").await;
+    let pty = ok("pty", conn.open_pty(app.clone(), "live-rt".into())).await;
+    let after = t.elapsed().saturating_sub(login_only);
+    let rtt = ok("latency", conn.latency()).await.expect("a primary connection has a latency channel");
+    println!("[latency] rtt {rtt} ms; login {login_only:?}; login to usable terminal: {before:?} -> {after:?}");
+    assert!(rtt >= 100, "the added delay is not in effect");
+
+    // Commands one after another, on a fresh channel each and through the spares.
+    let (mut fresh, mut spare) = (Duration::ZERO, Duration::ZERO);
+    for _ in 0..5 {
+        let t = Instant::now();
+        assert_eq!(bounded("fresh", run_probe(&bare.handle, "echo hi")).await.as_deref(), Some("hi\n"));
+        fresh += t.elapsed() / 5;
+        let t = Instant::now();
+        assert_eq!(run(&conn, "echo hi").await, "hi");
+        spare += t.elapsed() / 5;
+    }
+    println!("[latency] one command: {fresh:?} -> {spare:?}");
+    let rtt = Duration::from_millis(rtt);
+    assert!(fresh > rtt * 17 / 10, "the premise: a fresh channel costs two round trips");
+    assert!(spare < rtt * 17 / 10, "a command must take one round trip, not two");
+    assert!(after * 3 < before * 2, "probing in parallel must beat probing in turn");
+    drop(pty);
+}
+
+/// A server that allows few sessions per connection still gets everything it
+/// got before: spares never take a slot something else then fails to get.
+async fn few_sessions(app: &AppHandle) {
+    let hup = "kill -HUP $(ps -o pid,args | grep '[l]istener' | awk '{print $1}' | head -1)";
+    sh(TEST, None, "sed -i '/# servera-livetest-max/d' /config/sshd/sshd_config; printf 'MaxSessions 4 # servera-livetest-max\\n' >> /config/sshd/sshd_config");
+    let (told, out) = sh_status(TEST, Some("testuser"), hup);
+    assert!(told, "reload sshd: {out}");
+    let _restore = Restore("sed -i '/# servera-livetest-max/d' /config/sshd/sshd_config; pkill -HUP -f '[l]istener'");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    let conn = login(app, "live-few").await;
+    let _pty = ok("terminal", conn.open_pty(app.clone(), "live-few".into())).await; // ping + terminal: 2 of 4
+    for i in 0..20 {
+        assert_eq!(run(&conn, &format!("echo {i}")).await, i.to_string());
+    }
+    // Repeated: whether a slot is free again in time, or a refill wins it, is luck.
+    for _ in 0..60 {
+        let (a, b) = tokio::join!(run(&conn, "sleep 0.1; echo a"), run(&conn, "sleep 0.1; echo b"));
+        assert_eq!((a.as_str(), b.as_str()), ("a", "b"), "both remaining sessions are usable at once");
+    }
+    println!("[latency] MaxSessions 4: terminal, 20 commands in turn and 60 pairs at once all ran");
 }
 
 // ── SFTP: browsing, small reads and writes ────────────────────────────────────
@@ -1197,7 +1295,11 @@ async fn commands(app: &AppHandle, work: &str, local: &Path) {
     let dir = format!("{work}/cmd");
     ok("mkdir", crate::sftp_create_dir(st(), main.into(), dir.clone())).await;
     ok("write", crate::sftp_write(st(), main.into(), format!("{dir}/a.txt"), b"hello".to_vec())).await;
-    assert_eq!(ok("read", crate::sftp_read(st(), main.into(), format!("{dir}/a.txt"))).await, b"hello");
+    let read = ok("read", crate::sftp_read(st(), main.into(), format!("{dir}/a.txt"))).await;
+    match tauri::ipc::IpcResponse::body(read) {
+        Ok(tauri::ipc::InvokeResponseBody::Raw(bytes)) => assert_eq!(bytes, b"hello"),
+        _ => panic!("sftp_read must answer with raw bytes, not JSON"),
+    }
     ok("rename", crate::sftp_rename(st(), main.into(), format!("{dir}/a.txt"), format!("{dir}/b.txt"))).await;
     let names: Vec<_> = ok("list", crate::sftp_list(st(), main.into(), dir.clone())).await.into_iter().map(|n| n.name).collect();
     assert_eq!(names, ["b.txt"]);

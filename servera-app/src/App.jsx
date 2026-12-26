@@ -1,49 +1,61 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { LayoutDashboard, FolderOpen, Terminal as TerminalIcon, Monitor, LogOut, Cpu, Network, ScrollText, Code2, Box, Shield, PackageOpen, RefreshCw, ShieldCheck, Sparkles, Palette, KeyRound, Plus, Columns2, Rows, Clock } from "lucide-react";
+import { Terminal as TerminalIcon, RefreshCw, Sparkles, Palette, KeyRound, Plus, Columns2, Rows, Clock } from "lucide-react";
 
 import "./App.css";
-import { MAIN_SESSION_ID, fitAndResize } from "./utils/terminal";
+import { MAIN_SESSION_ID, fitAndResize, followSize } from "./utils/terminal";
+import { enableGpuRenderer, predictEcho } from "./utils/terminalSpeed";
 import {
     VAULT_SHORTCUT, isVaultShortcut, isSplitTerminalShortcut, isCloseSplitShortcut, isAppShortcut,
     focusedTerminalSession, acceptTerminalPastes,
 } from "./utils/shortcuts";
 import ConnectionHub from "./pages/login/Login.jsx";
-import FileExplorerLayout from "./components/FileExplorer/FileExplorerLayout";
-import Dashboard from "./components/Dashboard/Dashboard";
-import SmartTerminal from "./components/SmartTerminal/SmartTerminal";
+import FileExplorerLayoutView from "./components/FileExplorer/FileExplorerLayout";
+import DashboardView from "./components/Dashboard/Dashboard";
+import SmartTerminalView from "./components/SmartTerminal/SmartTerminal";
 import TerminalSplitPane from "./components/SmartTerminal/TerminalSplitPane";
 import CommandHistoryPanel from "./components/SmartTerminal/CommandHistoryPanel";
-const TermHub = lazy(() => import("./components/TermHub/TermHub"));
-const SettingsHub = lazy(() => import("./components/Settings/SettingsHub"));
+
+// Views stay mounted once opened, so without `memo` anything that changes in
+// App (a panel being dragged, a tab switch) would re-render every one of them.
+// Pass them stable props: an inline function defeats it.
+const lazyView = (load) => lazy(() => load().then((m) => ({ default: memo(m.default) })));
+const Dashboard = memo(DashboardView);
+const FileExplorerLayout = memo(FileExplorerLayoutView);
+const SmartTerminal = memo(SmartTerminalView);
+const TopBar = memo(TopBarView);
+
+const TermHub = lazyView(() => import("./components/TermHub/TermHub"));
+const SettingsHub = lazyView(() => import("./components/Settings/SettingsHub"));
 import ErrorBoundary from "./components/ErrorBoundary";
 
 // New Phase 2 Components
 import CommandPalette from "./components/CommandPalette/CommandPalette";
-const ProcessManager = lazy(() => import("./components/ProcessManager/ProcessManager"));
-const ServiceManager = lazy(() => import("./components/ServiceManager/ServiceManager"));
-const PortScanner = lazy(() => import("./components/PortScanner/PortScanner"));
-const Snippets = lazy(() => import("./components/Snippets/Snippets"));
-const LogViewer = lazy(() => import("./components/LogViewer/LogViewer"));
-const DockerManager = lazy(() => import("./components/DockerManager/DockerManager"));
-const Deployments = lazy(() => import("./components/Deployments/Deployments"));
-const FirewallManager = lazy(() => import("./components/FirewallManager/FirewallManager"));
-const PackageManager = lazy(() => import("./components/PackageManager/PackageManager"));
+const ProcessManager = lazyView(() => import("./components/ProcessManager/ProcessManager"));
+const ServiceManager = lazyView(() => import("./components/ServiceManager/ServiceManager"));
+const PortScanner = lazyView(() => import("./components/PortScanner/PortScanner"));
+const Snippets = lazyView(() => import("./components/Snippets/Snippets"));
+const LogViewer = lazyView(() => import("./components/LogViewer/LogViewer"));
+const DockerManager = lazyView(() => import("./components/DockerManager/DockerManager"));
+const Deployments = lazyView(() => import("./components/Deployments/Deployments"));
+const FirewallManager = lazyView(() => import("./components/FirewallManager/FirewallManager"));
+const PackageManager = lazyView(() => import("./components/PackageManager/PackageManager"));
 import PermissionModal from "./components/FileExplorer/PermissionModal";
 import MfaModal from "./components/Common/MfaModal";
 import SudoModal from "./components/Common/SudoModal";
 import HostKeyModal from "./components/Common/HostKeyModal";
-const TunnelManager = lazy(() => import("./components/TunnelManager/TunnelManager"));
-const FleetRunner = lazy(() => import("./components/FleetRunner/FleetRunner"));
-const PlaybookRunner = lazy(() => import("./components/PlaybookRunner/PlaybookRunner"));
-const CloudBrowser = lazy(() => import("./components/CloudBrowser/CloudBrowser"));
-import TopBar from "./components/TopBar/TopBar";
+const TunnelManager = lazyView(() => import("./components/TunnelManager/TunnelManager"));
+const FleetRunner = lazyView(() => import("./components/FleetRunner/FleetRunner"));
+const PlaybookRunner = lazyView(() => import("./components/PlaybookRunner/PlaybookRunner"));
+const CloudBrowser = lazyView(() => import("./components/CloudBrowser/CloudBrowser"));
+import TopBarView from "./components/TopBar/TopBar";
+import Sidebar from "./components/Sidebar/Sidebar";
 import QuickVaultModal from "./components/Vault/QuickVaultModal";
-const VaultManager = lazy(() => import("./components/Vault/VaultManager"));
+const VaultManager = lazyView(() => import("./components/Vault/VaultManager"));
 import Modal from "./components/Common/Modal";
 import { DEFAULT_SIDEBAR_ITEMS } from "./constants";
 import StartupAnimation from "./components/StartupAnimation/StartupAnimation";
@@ -65,14 +77,16 @@ const LOCAL_LINK_RE = /\b(?:localhost|127\.0\.0\.1):(\d{2,5})\b/g;
 // is opened (see the activeView effect) and, once mounted, never unmounts —
 // scroll position, filters and open panels survive a tab switch. Their code is
 // a React.lazy chunk, so nothing else is parsed or run, and none of their
-// mount-time commands (ufw status, ss, docker ps, apt list, ...) hit the single
-// exec connection, until the user actually opens them.
+// mount-time commands (ufw status, ss, docker ps, apt list, ...) reach the
+// server, until the user actually opens them.
 //
 // 'terminal' is in the list deliberately and is never unmounted or gated: the
 // shell has to stay alive for the whole login session so in-progress work is
 // never lost.
 const WARMUP_VIEWS = ["dashboard", "files", "terminal"];
-const WARMUP_STAGGER_MS = 700;
+// Only long enough to let the dashboard paint first: commands run side by side,
+// so the views do not wait for one another.
+const WARMUP_STAGGER_MS = 150;
 
 // Ceiling on silent reconnects after a dropped session, and how long the
 // connection must hold before that budget is handed back.
@@ -189,8 +203,7 @@ export default function App() {
     // terminal) survives switching away. See WARMUP_VIEWS.
     const [mountedViews, setMountedViews] = useState(() => new Set());
 
-    // On connect only the warm views mount, one after another instead of every
-    // panel racing for the same exec connection at once.
+    // On connect only the warm views mount, the visible one first.
     useEffect(() => {
         if (!connected) {
             setMountedViews(new Set());
@@ -248,10 +261,10 @@ export default function App() {
         } catch { /* ignore parse errors */ }
         return allIds;
     });
-    const setSidebarItems = (items) => {
+    const setSidebarItems = useCallback((items) => {
         setSidebarItemsRaw(items);
         localStorage.setItem('sidebarItems', JSON.stringify(items));
-    };
+    }, []);
 
     // Multi-pane Terminal State
     const [terminalPanes, setTerminalPanes] = useState([
@@ -331,14 +344,13 @@ export default function App() {
     const connParamsRef = useRef({});
     connParamsRef.current = { ip, user, connPort, connPassword, connPrivateKey, connProxyJump, connectedProfileId };
 
-    // Sidebar tooltip (fixed-position, immune to overflow clipping)
-    const [sidebarTip, setSidebarTip] = useState(null); // { text, top, left }
-
-    const showTip = (e, text) => {
-        const rect = e.currentTarget.getBoundingClientRect();
-        setSidebarTip({ text, top: rect.top + rect.height / 2, left: rect.right + 12 });
-    };
-    const hideTip = () => setSidebarTip(null);
+    // Stable handlers for the memoized views and the top bar.
+    const closeOpsPilot = useCallback(() => setShowOpsPilot(false), []);
+    const closeCloudBrowser = useCallback(() => setCloudBrowserUrl(null), []);
+    const showTunnels = useCallback(() => setActiveView("tunnels"), []);
+    const showSettings = useCallback(() => setActiveView("settings"), []);
+    const showCommands = useCallback(() => setCmdOpen(true), []);
+    const showQuickVault = useCallback(() => openQuickVault(), [openQuickVault]);
 
     // Command History panel in manual user terminal
     const [isTermHistoryOpen, setIsTermHistoryOpen] = useState(false);
@@ -364,7 +376,9 @@ export default function App() {
             fontFamily: "JetBrains Mono, monospace",
             fontSize: 14,
             theme: initialTheme,
+            allowProposedApi: true, // decorations, for predictEcho
         });
+        const echo = predictEcho(term);
 
         const fitAddon = new FitAddon();
         term.loadAddon(fitAddon);
@@ -373,6 +387,7 @@ export default function App() {
         setTimeout(() => {
             if (terminalRef.current) {
                 term.open(terminalRef.current);
+                enableGpuRenderer(term);
             }
         }, 10);
 
@@ -385,14 +400,12 @@ export default function App() {
         window.addEventListener("resize", handleResize);
         window.addEventListener("focus", handleResize);
 
-        const resizeObserver = new ResizeObserver(() => {
-            handleResize();
-        });
-        if (terminalRef.current) {
-            resizeObserver.observe(terminalRef.current);
-        }
+        const stopFollowing = terminalRef.current
+            ? followSize(terminalRef.current, term, fitAddon, MAIN_SESSION_ID)
+            : null;
 
         term.onData(data => {
+            echo.input(data);
             invoke("send_ssh_input", { sessionId: MAIN_SESSION_ID, input: data });
         });
 
@@ -423,7 +436,9 @@ export default function App() {
             if (e.key === 'v' || e.key === 'V') {
                 e.preventDefault();
                 navigator.clipboard.readText().then(text => {
-                    if (text) invoke("send_ssh_input", { sessionId: MAIN_SESSION_ID, input: text });
+                    if (!text) return;
+                    echo.input(text);
+                    invoke("send_ssh_input", { sessionId: MAIN_SESSION_ID, input: text });
                 }).catch(() => {});
                 return false;
             }
@@ -465,7 +480,7 @@ export default function App() {
         // promise resolving: an unmount in that window used to leave `unlisten`
         // undefined, so the handler stayed attached for the rest of the session.
         listen(`ssh-output:${MAIN_SESSION_ID}`, e => {
-            xtermRef.current?.write(e.payload);
+            xtermRef.current?.write(e.payload, echo.settle);
         }).then(fn => { if (cancelled) fn(); else unlisten = fn; });
 
         const stopPastes = acceptTerminalPastes(term, MAIN_SESSION_ID);
@@ -473,7 +488,8 @@ export default function App() {
         return () => {
             window.removeEventListener("resize", handleResize);
             window.removeEventListener("focus", handleResize);
-            resizeObserver.disconnect();
+            stopFollowing?.();
+            echo.dispose();
             stopPastes();
             cancelled = true;
             if (unlisten) unlisten();
@@ -565,9 +581,12 @@ export default function App() {
     // Re-fit terminal when layout/split changes
     useEffect(() => {
         if (connected && fitAddonRef.current && isTerminalOpen) {
-            setTimeout(() => {
+            // Dragging a divider changes the ratio on every mouse move: only
+            // the last one is worth a refit.
+            const timer = setTimeout(() => {
                 fitAndResize(fitAddonRef.current, MAIN_SESSION_ID);
             }, 300);
+            return () => clearTimeout(timer);
         }
     }, [isTerminalOpen, connected, activeView, smartLayout, splitRatio, showOpsPilot, terminalPanes.length, termSplitLayout, termSplitRatio]);
 
@@ -872,50 +891,21 @@ export default function App() {
                 user={user}
                 profileName={profileName}
                 sessionId={ip ? MAIN_SESSION_ID : null}
-                onOpenVault={() => openQuickVault()}
-                onOpenCmd={() => setCmdOpen(true)}
-                onOpenSettings={() => setActiveView("settings")}
+                onOpenVault={showQuickVault}
+                onOpenCmd={showCommands}
+                onOpenSettings={showSettings}
                 isSettingsActive={activeView === "settings"}
+                onDisconnect={disconnect}
             />
             <div className="app-shell-row">
-            {/* Sidebar */}
-            <div className="app-sidebar">
-                {DEFAULT_SIDEBAR_ITEMS.filter(item => sidebarItems.includes(item.id)).map(item => {
-                    const IconComp = item.icon;
-                    return (
-                        <div
-                            key={item.id}
-                            className="sidebar-icon"
-                            onClick={() => {
-                                setActiveView(item.id);
-                                if (item.id === "terminal") {
-                                    if (!isTerminalOpen) setTerminalOpen(true);
-                                }
-                            }}
-                            onMouseEnter={(e) => showTip(e, item.label)}
-                            onMouseLeave={hideTip}
-                            data-active={activeView === item.id}
-                        >
-                            <IconComp size={22} />
-                        </div>
-                    );
-                })}
-
-                <div className="sidebar-spacer"></div>
-
-                <div className="sidebar-icon danger"
-                    onClick={disconnect}
-                    onMouseEnter={(e) => showTip(e, "Disconnect")}
-                    onMouseLeave={hideTip}>
-                    <LogOut size={22} />
-                </div>
-
-                {sidebarTip && (
-                    <div className="sidebar-tip" style={{ top: sidebarTip.top, left: sidebarTip.left }}>
-                        {sidebarTip.text}
-                    </div>
-                )}
-            </div>
+            <Sidebar
+                items={DEFAULT_SIDEBAR_ITEMS.filter(item => sidebarItems.includes(item.id))}
+                activeView={activeView}
+                onSelect={(id) => {
+                    setActiveView(id);
+                    if (id === "terminal") setTerminalOpen(true);
+                }}
+            />
 
             {/* Main Content — all views stay mounted via display:none for state preservation */}
             <div ref={appMainRef} className={`app-main ${isSmartTerminalActive ? `smart-terminal-layout ${smartLayout}` : ""}`} onDragOver={(e) => e.preventDefault()}>
@@ -947,9 +937,8 @@ export default function App() {
                             <ErrorBoundary>
                                 <SmartTerminal
                                     xtermRef={xtermRef}
-                                    onClose={() => setShowOpsPilot(false)}
+                                    onClose={closeOpsPilot}
                                     layout={smartLayout}
-                                    onLayoutChange={() => {}}
                                     ip={ip}
                                     user={user}
                                     port={connPort}
@@ -969,8 +958,8 @@ export default function App() {
                                     <CloudBrowser
                                         active={activeView === "cloudbrowser"}
                                         url={cloudBrowserUrl}
-                                        onClose={() => setCloudBrowserUrl(null)}
-                                        onCreateTunnel={() => setActiveView("tunnels")}
+                                        onClose={closeCloudBrowser}
+                                        onCreateTunnel={showTunnels}
                                     />
                                 </Suspense>
                             </ErrorBoundary>
