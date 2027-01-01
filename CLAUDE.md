@@ -119,6 +119,10 @@ connection, so nothing queues behind a lock. Things that follow from that and ar
 - **Linting**: ESLint for `servera-app`, Biome for `servera-web` — different tools, don't mix them.
 - **Bundle targets**: Windows (NSIS), Linux (DEB + AppImage). macOS builds configured but no DMG target in current config.
 - **App identifier**: `com.servera.smartdesk`
+- **MSIX** (`servera-app/msix/`): `pack.ps1` wraps the built exe; the release workflow uploads it
+  unsigned for the Microsoft Store. `install-local.ps1` builds, self-signs and installs it on this
+  PC, with `%APPDATA%` redirection turned off so it shares data with the NSIS install. The Store
+  package keeps redirection on, so its data is removed on uninstall.
 - **Tests**: the Rust backend has `#[cfg(test)]` unit tests — run them with `cargo test`
   from `servera-app/src-tauri` (124 as of Dec 2026, in `known_hosts`, `os_support`, `russh_client`,
   `russh_tunnel`, `ssh_client` and `wireguard`). `cargo test --lib` fails: the crate is a

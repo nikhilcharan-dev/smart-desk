@@ -40,3 +40,6 @@ servera-app/servera-app-mac-ios.zip
 Servera_Documentation.docx
 ~$rvera_Documentation.docx
 /docs
+
+# MSIX build output
+servera-app/msix/out/
