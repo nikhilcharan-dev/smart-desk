@@ -61,7 +61,10 @@ npm run format               # Biome auto-format
 - All Tauri backend calls use `invoke()` from `@tauri-apps/api/core`
 
 **Backend (Rust + Tauri 2):**
-- Entry: `servera-app/src-tauri/src/main.rs` — registers ~80 Tauri commands
+- Entry: `servera-app/src-tauri/src/main.rs` — registers ~120 Tauri commands, and handles shutdown and
+  crash reload. The commands are in `commands/`, one module per feature; `state.rs` holds `AppState`,
+  `conn_for` and `blocking_exec`. A new command goes in its feature's module as `pub(crate)` and is
+  registered by path in `main.rs`
 - `russh_client.rs` — the SSH connection (`RusshExecConn`, on the `russh` crate): dial and ProxyJump chain, PTY, exec and sudo, log streams. Children: `russh_client_auth.rs` (agent, key file, password, keyboard-interactive/MFA) and `russh_client_files.rs` (SFTP and its sudo fallbacks)
 - `russh_tunnel.rs` — `-L`/`-D`/`-R` tunnels over a `RusshExecConn`'s connection
 - `ssh_client.rs` — types and helpers shared by the above (`RemoteOs`, `FileNode`, `CmdOutput`, sudo sentinels, shell escaping)
