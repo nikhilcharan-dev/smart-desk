@@ -200,6 +200,12 @@ h1, h2, h3, h4, h5, h6 {
   border-bottom-color: var(--b0);
 }
 
+.nav-links {
+  display: flex;
+  gap: 2.25rem;
+  align-items: center;
+}
+
 @media (max-width: 900px) {
   .nav { padding: 1.25rem 1.5rem; }
   .nav--scrolled { padding: 0.85rem 1.5rem; }

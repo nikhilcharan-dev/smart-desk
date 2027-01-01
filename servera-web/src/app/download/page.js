@@ -282,7 +282,7 @@ export default function DownloadPage() {
               <span className="gradient-text">Start in seconds.</span>
             </h1>
             <p style={{ fontSize: "1.15rem", color: "var(--text-2)", maxWidth: 640, lineHeight: 1.7 }}>
-              Every build is cryptographically signed. Your credentials stay on your machine — we never touch them.
+              Your credentials stay on your machine — we never touch them.
             </p>
           </div>
 
@@ -403,63 +403,38 @@ export default function DownloadPage() {
               </a>
             </div>
 
-            {/* ── macOS — Available ── */}
-            <div className="glass card" style={{ padding: "3rem", display: "flex", flexDirection: "column", borderColor: "rgba(6,182,212,0.2)" }}>
+            {/* ── macOS — Coming soon ── */}
+            <div className="glass card" style={{ padding: "3rem", display: "flex", flexDirection: "column", opacity: 0.75 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "2.5rem" }}>
                 <div style={{ background: "rgba(6,182,212,0.08)", width: 64, height: 64, borderRadius: 18, display: "flex", alignItems: "center", justifyContent: "center", border: "1px solid rgba(6,182,212,0.15)" }}>
                   <Command size={30} color="var(--cyan-2)" />
                 </div>
-                <span className="badge badge-g">
-                  <span style={{ width: 6, height: 6, borderRadius: "50%", background: "var(--emerald)", display: "inline-block" }} />
-                  Available
-                </span>
+                <span className="badge badge-a">Coming soon</span>
               </div>
 
               <h2 style={{ fontSize: "2rem", marginBottom: "0.5rem" }}>macOS</h2>
-              <p style={{ color: "var(--text-2)", marginBottom: "0.5rem", fontSize: "0.9rem" }}>macOS 12 Monterey or later (Universal)</p>
+              <p style={{ color: "var(--text-2)", marginBottom: "0.5rem", fontSize: "0.9rem" }}>macOS 12 Monterey or later</p>
 
-              <div className="mono" style={{ fontSize: "0.75rem", color: "var(--cyan-2)", marginBottom: "2.5rem", padding: "0.5rem 0.85rem", background: "var(--cyan-sub)", borderRadius: 8, display: "inline-block", alignSelf: "flex-start" }}>
-                March 2026 build
+              <div className="mono" style={{ fontSize: "0.75rem", color: "var(--text-3)", marginBottom: "2.5rem", padding: "0.5rem 0.85rem", background: "var(--s1)", borderRadius: 8, display: "inline-block", alignSelf: "flex-start" }}>
+                Not released yet
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", marginBottom: "3rem" }}>
-                {["Native macOS desktop app", "Keychain-integrated credential vault", "DMG installer — drag & drop", "Universal binary (Intel + Apple Silicon)"].map((t, i) => (
-                  <div key={i} style={{ display: "flex", alignItems: "center", gap: "0.6rem", fontSize: "0.875rem", color: "var(--text-2)" }}>
-                    <CheckCircle size={14} style={{ color: "var(--emerald)", flexShrink: 0 }} />
+                {["Native macOS desktop app", "Keychain-integrated credential vault"].map((t, i) => (
+                  <div key={i} style={{ display: "flex", alignItems: "center", gap: "0.6rem", fontSize: "0.875rem", color: "var(--text-3)" }}>
+                    <div style={{ width: 14, height: 14, borderRadius: "50%", border: "1px solid var(--b1)", flexShrink: 0 }} />
                     {t}
                   </div>
                 ))}
               </div>
 
-              <div style={{ background: "rgba(255,255,255,0.025)", borderRadius: 12, padding: "1rem 1.25rem", border: "1px solid var(--b0)", display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.75rem" }}>
-                <span style={{ fontSize: "0.82rem", color: "var(--text-3)" }}>
-                  Size: <b style={{ color: "var(--text-2)" }}>~95 MB</b>
-                </span>
-                <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", color: "var(--cyan-2)", fontSize: "0.72rem", fontWeight: 700, letterSpacing: "0.08em" }}>
-                  <ShieldCheck size={14} /> <a href="#code-signing" style={{ color: "inherit" }}>CODE SIGNING POLICY</a>
-                </div>
-              </div>
-
-              {/* Download count inline */}
-              {counts?.macos && (
-                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "1rem", fontSize: "0.78rem", color: "var(--text-3)" }}>
-                  <BarChart2 size={13} />
-                  <span><b style={{ color: "var(--text-2)" }}>{counts.macos.total.toLocaleString()}</b> downloads</span>
-                  {counts.macos.today > 0 && (
-                    <span style={{ marginLeft: "auto", color: "var(--emerald)", fontWeight: 600 }}>+{counts.macos.today} today</span>
-                  )}
-                </div>
-              )}
-
-              <a
-                href="/downloads/Servera-MAC"
-                download="Servera.dmg"
-                className="btn btn-download"
-                style={{ width: "100%", padding: "1rem", fontSize: "1rem", background: "linear-gradient(135deg, var(--cyan) 0%, #0e7490 100%)", marginTop: "auto" }}
-                onClick={() => trackDownload("macos")}
+              <button
+                disabled
+                className="btn"
+                style={{ width: "100%", padding: "1rem", fontSize: "1rem", background: "var(--s1)", color: "var(--text-3)", border: "1px solid var(--b0)", cursor: "not-allowed", borderRadius: 13, marginTop: "auto" }}
               >
-                <Download size={18} /> Download for macOS
-              </a>
+                Not Available Yet
+              </button>
             </div>
 
             {/* ── Linux — Available ── */}
@@ -622,7 +597,7 @@ export default function DownloadPage() {
               {/* Rows */}
               {[
                 { key: "windows", name: "Windows (EXE)", icon: <Monitor size={16} />, color: "var(--violet-2)", status: "Available", statusClass: "badge-g" },
-                { key: "macos",   name: "macOS (DMG)",   icon: <Command size={16} />,   color: "var(--cyan-2)",   status: "Available", statusClass: "badge-g" },
+                { key: "macos",   name: "macOS",         icon: <Command size={16} />,   color: "var(--cyan-2)",   status: "Coming soon", statusClass: "badge-a" },
                 { key: "linux",   name: "Linux (DEB / AppImage)", icon: <Globe size={16} />, color: "var(--emerald)", status: "Available", statusClass: "badge-g" },
                 { key: "ios",     name: "iOS (IPA)",     icon: <Smartphone size={16} />, color: "var(--amber)", status: "Coming Q3", statusClass: "badge-a" },
               ].map((row) => (
