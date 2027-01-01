@@ -114,13 +114,15 @@ export function useChatSessions(sessionsKey) {
     const deleteSession = (sessionId, onEmpty) => {
         const filtered = sessions.filter(s => s.id !== sessionId);
 
+        setSessions(filtered);
+        // The save below only runs when the conversation on screen changes
+        localStorage.setItem(sessionsKey, JSON.stringify(filtered));
         if (filtered.length === 0) {
-            // Always keep at least one session
+            // Always keep at least one session: a new one replaces it
             onEmpty();
             return;
         }
 
-        setSessions(filtered);
         if (sessionId === activeSessionId) {
             const next = filtered[0];
             setActiveSessionId(next.id);
