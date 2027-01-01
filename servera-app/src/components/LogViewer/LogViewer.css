@@ -492,6 +492,10 @@
 }
 
 .ai-btn {
+    /* It has a word as well as an icon, unlike the square buttons beside it. */
+    width: auto;
+    padding: 0 10px;
+    gap: 6px;
     border-color: color-mix(in srgb, var(--accent-violet) 30%, transparent);
     color: var(--accent-violet);
 }

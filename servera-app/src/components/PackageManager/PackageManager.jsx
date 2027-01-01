@@ -7,7 +7,7 @@ import UpdateError from "./UpdateError";
 import "./PackageManager.css";
 
 export default function PackageManager() {
-    const [managerInfo, setManagerInfo] = useState({ name: "Package Manager", has_manager: true });
+    const [managerInfo, setManagerInfo] = useState({ has_manager: true });
     const [packages, setPackages] = useState([]);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState(null);
@@ -96,7 +96,7 @@ export default function PackageManager() {
         <div className="pm-container">
             <div className="pm-header">
                 <div>
-                    <h2>{managerInfo.name}</h2>
+                    <h2>System Updates</h2>
                     <p className="pm-subtitle">Keep your remote server secure and patched</p>
                 </div>
                 <button className="pm-action-btn" onClick={fetchUpdates} disabled={loading || isUpdating}>
