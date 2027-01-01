@@ -2,9 +2,11 @@ import { useState, useEffect, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowRightLeft, Plus, X, Globe, ArrowRight, AlertCircle, RefreshCw, Cloud } from "lucide-react";
 import { MAIN_SESSION_ID } from "../../utils/terminal";
+import { useConnection } from "../../context/connection";
 import "./TunnelManager.css";
 
-export default function TunnelManager({ ip, user, port, password, privateKey, proxyJump, profileId, onOpenCloudBrowser }) {
+export default function TunnelManager({ onOpenCloudBrowser }) {
+    const { ip, user, port, password, privateKey, proxyJump, profileId } = useConnection();
     const [tunnels, setTunnels] = useState([]);
     const [error, setError] = useState(null);
 

@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { MAIN_SESSION_ID } from '../../utils/terminal';
 import { formatRemoteError } from '../../utils/errors';
+import { useConnection } from '../../context/connection';
 import { ScrollText, RefreshCw, Search, X, Pause, Play, Trash2, Bot, Loader2, FolderOpen, Folder, File, ArrowUp, ChevronRight, Radio, Square } from 'lucide-react';
 import './LogViewer.css';
 import { clickable } from "../../utils/a11y";
@@ -169,7 +170,8 @@ function RemoteFilePicker({ onSelect, onClose }) {
     );
 }
 
-export default function LogViewer({ profileId, ip, user, port, password, privateKey, proxyJump, active = true }) {
+export default function LogViewer({ active = true }) {
+    const { ip, user, port, password, privateKey, proxyJump, profileId } = useConnection();
     const storageKey = profileId ? `logTabs:profile:${profileId}` : `logTabs:${user}@${ip}`;
 
     const [lines, setLines] = useState([]);
