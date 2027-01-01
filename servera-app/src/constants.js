@@ -7,7 +7,7 @@ import {
 export const SIDEBAR_GROUPS = [
     { id: 'workspace', label: 'Workspace' },
     { id: 'server', label: 'Server' },
-    { id: 'network', label: 'Network and access' },
+    { id: 'network', label: 'Network & access' },
     { id: 'automation', label: 'Automation' },
 ];
 
