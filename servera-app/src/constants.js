@@ -6,7 +6,7 @@ import {
 
 // `hint` says what the feature is for, on hover.
 export const DEFAULT_SIDEBAR_ITEMS = [
-    { id: 'dashboard', label: 'Analytics Hub', icon: LayoutDashboard,
+    { id: 'dashboard', label: 'System Monitor', icon: LayoutDashboard,
       hint: 'CPU, memory, disk and network, live' },
     { id: 'files', label: 'File Explorer', icon: FolderOpen,
       hint: 'Browse, edit and transfer files' },

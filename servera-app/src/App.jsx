@@ -349,6 +349,7 @@ export default function App() {
     const closeCloudBrowser = useCallback(() => setCloudBrowserUrl(null), []);
     const showTunnels = useCallback(() => setActiveView("tunnels"), []);
     const showSettings = useCallback(() => setActiveView("settings"), []);
+    const showSystemMonitor = useCallback(() => setActiveView("dashboard"), []);
     const showCommands = useCallback(() => setCmdOpen(true), []);
     const showQuickVault = useCallback(() => openQuickVault(), [openQuickVault]);
 
@@ -896,6 +897,8 @@ export default function App() {
                 onOpenSettings={showSettings}
                 isSettingsActive={activeView === "settings"}
                 onDisconnect={disconnect}
+                showMetrics={activeView !== "dashboard"}
+                onOpenMetrics={showSystemMonitor}
             />
             <div className="app-shell-row">
             <Sidebar

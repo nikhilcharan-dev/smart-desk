@@ -3,6 +3,7 @@ import { RotateCw, Cpu, Server, Thermometer, HardDrive, Activity, ArrowDown, Arr
 import { invoke } from "@tauri-apps/api/core";
 import { MAIN_SESSION_ID } from "../../utils/terminal";
 import { usePolling } from "../../hooks/usePolling";
+import { publishMetrics } from "../../utils/serverMetrics";
 import AreaChart from "./AreaChart";
 import "./Dashboard.css";
 
@@ -115,6 +116,7 @@ export default function Dashboard({ user, ip, profileName, active = true }) {
                     memTotalStr: `${(ls.memory_total / 1073741824).toFixed(1)}GB`,
                     rxSpeed: 0, txSpeed: 0, temp: "N/A"
                 });
+                publishMetrics({ cpu: Math.round(cpuAvg), mem: Math.round(ls.memory_pct), disk: ls.disks[0] ? Math.round(ls.disks[0].usage_pct) : null, rx: null, tx: null });
 
                 setHistory(prev => {
                     const h = [...prev, { time: now, cpu: Math.round(cpuAvg), ram: Math.round(ls.memory_pct) }];
@@ -156,6 +158,7 @@ export default function Dashboard({ user, ip, profileName, active = true }) {
                     memUsedStr: memUsed, memTotalStr: memTotal,
                     rxSpeed: Math.max(0, rxSpeed), txSpeed: Math.max(0, txSpeed), temp: rm.temp
                 });
+                publishMetrics({ cpu: Math.round(cpuPct), mem: Math.round(rm.mem_pct), disk: rm.disk_usage[0]?.pct ?? null, rx: Math.max(0, rxSpeed), tx: Math.max(0, txSpeed) });
 
                 const nowTime = new Date().toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
                 setHistory(prev => {
@@ -169,6 +172,7 @@ export default function Dashboard({ user, ip, profileName, active = true }) {
             }
         } catch (err) {
             console.error("Failed to fetch stats:", err);
+            publishMetrics(null); // old numbers must not pass as current ones
         } finally {
             isFetchingRef.current = false;
             setRefreshing(false);
@@ -176,10 +180,11 @@ export default function Dashboard({ user, ip, profileName, active = true }) {
         }
     }, [user, probeTemperature]);
 
-    // Polls only while the Analytics Hub is the visible tab. The metrics blob is
-    // a dozen commands per tick, so leaving it running behind File Explorer was
-    // the single largest source of idle traffic.
-    usePolling(fetchStats, 5000, active);
+    useEffect(() => () => publishMetrics(null), []);
+
+    // The metrics blob is a dozen commands per tick, so behind another tab it
+    // runs at a third of the rate, only to feed the top bar.
+    usePolling(fetchStats, active ? 5000 : 15000);
 
     const getColor = (v) => v > 80 ? "#ef4444" : v > 60 ? "#f59e0b" : "#4f8fff";
     const temp = liveStats.temp && liveStats.temp !== "N/A" ? liveStats.temp : probedTemp;
@@ -195,7 +200,7 @@ export default function Dashboard({ user, ip, profileName, active = true }) {
                         <Server size={20} />
                     </div>
                     <div>
-                        <h1 className="db-title">{profileName || "Servera"} &mdash; Dashboard</h1>
+                        <h1 className="db-title">{profileName || "Servera"} &mdash; System Monitor</h1>
                         <div className="db-meta">
                             <span className="db-status-badge"><span className="db-status-dot" /> Connected</span>
                             <span className="db-dot">&middot;</span>
