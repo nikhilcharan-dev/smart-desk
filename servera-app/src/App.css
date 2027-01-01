@@ -2,7 +2,7 @@
   height: 100vh;
   display: flex;
   flex-direction: column;
-  background: #0b0e14;
+  background: var(--bg-main);
   overflow: hidden;
   font-family: var(--font-ui);
 }
@@ -47,8 +47,8 @@ body.dnd-active .drag-underlay {
   display: flex;
   flex-direction: column;
   padding: 6px 0;
-  background: #080a0f;
-  border-right: 1px solid #1f2532;
+  background: var(--bg-sunken);
+  border-right: 1px solid var(--border);
   overflow-x: hidden;
   overflow-y: auto;
   transition: width 0.2s cubic-bezier(0.2, 0.8, 0.3, 1);
@@ -73,7 +73,7 @@ body.dnd-active .drag-underlay {
 /* Shares the rail's height with the others, so that all of them fit the default
    window. Below the minimum the rail scrolls. */
 .sidebar-icon {
-  flex: 1 0 32px;
+  flex: 1 0 28px;
   max-height: 42px;
   margin: 0 8px;
   padding: 0 9px;
@@ -83,7 +83,7 @@ body.dnd-active .drag-underlay {
   border: none;
   border-radius: 9px;
   background: transparent;
-  color: #6b7280;
+  color: var(--text-muted);
   font-family: var(--font-ui);
   cursor: pointer;
   position: relative;
@@ -92,6 +92,52 @@ body.dnd-active .drag-underlay {
 
 .sidebar-icon svg {
   flex-shrink: 0;
+}
+
+/* A line between groups while the rail is shut, the group's name when it is open.
+   The same height both ways, so no icon moves. */
+.sidebar-group {
+  flex: 0 0 14px;
+  position: relative;
+}
+
+.sidebar-group::before {
+  content: '';
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: 50%;
+  height: 1px;
+  background: var(--border);
+}
+
+.sidebar-group:first-child::before {
+  display: none;
+}
+
+.sidebar-group-name {
+  position: absolute;
+  left: 17px;
+  line-height: 14px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--text-muted);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.app-sidebar:hover .sidebar-group-name,
+.sidebar-panel:has(:focus-visible) .sidebar-group-name {
+  opacity: 1;
+  transition-delay: 0.16s;
+}
+
+.app-sidebar:hover .sidebar-group::before,
+.sidebar-panel:has(:focus-visible) .sidebar-group::before {
+  opacity: 0;
 }
 
 .sidebar-label {
@@ -109,13 +155,13 @@ body.dnd-active .drag-underlay {
 }
 
 .sidebar-icon:hover {
-  background: #1c2230;
-  color: #e5e7eb;
+  background: var(--bg-elevated);
+  color: var(--text-main);
 }
 
 .sidebar-icon[data-active="true"] {
-  background: #1c2230;
-  color: #4f9cff;
+  background: var(--bg-elevated);
+  color: var(--accent-primary);
 }
 
 .sidebar-icon[data-active="true"]::before {
@@ -124,7 +170,7 @@ body.dnd-active .drag-underlay {
   left: -8px;
   height: 20px;
   width: 3px;
-  background: #4f9cff;
+  background: var(--accent-primary);
   border-radius: 0 3px 3px 0;
 }
 
@@ -137,7 +183,7 @@ body.dnd-active .drag-underlay {
   min-height: 0;
   overflow: hidden;
   position: relative;
-  background: #0b0e14;
+  background: var(--bg-main);
 }
 
 .view-container {
@@ -150,13 +196,13 @@ body.dnd-active .drag-underlay {
 
 /* Terminal Drawer */
 .terminal-drawer {
-  background: #0b0e14;
+  background: var(--bg-main);
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
   transition: height 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-  border-top: 1px solid #1f2532;
+  border-top: 1px solid var(--border);
   box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.3);
   z-index: 20;
 }
@@ -183,7 +229,7 @@ body.dnd-active .drag-underlay {
 .smart-terminal-layout.side-by-side .terminal-drawer {
   order: -1;
   border-top: none;
-  border-right: 1px solid #1f2532;
+  border-right: 1px solid var(--border);
   border-bottom: none;
   box-shadow: 4px 0 20px rgba(0, 0, 0, 0.3);
 }
@@ -208,21 +254,21 @@ body.dnd-active .drag-underlay {
 
 .drawer-handle {
   height: 36px;
-  background: #0f1219;
+  background: var(--bg-surface);
   display: flex;
   align-items: center;
   padding: 0 16px;
   cursor: pointer;
   user-select: none;
   font-size: 13px;
-  color: #9ca3af;
-  border-bottom: 1px solid #1f2532;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border);
   transition: background 0.2s;
 }
 
 .drawer-handle:hover {
-  background: #1c2230;
-  color: #fff;
+  background: var(--bg-elevated);
+  color: var(--text-bright);
 }
 
 .handle-title {
@@ -234,19 +280,19 @@ body.dnd-active .drag-underlay {
 }
 
 .handle-status {
-  color: #4b5563;
-  font-family: 'JetBrains Mono', monospace;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
   font-size: 11px;
-  background: #1f2937;
+  background: var(--bg-elevated);
   padding: 2px 6px;
   border-radius: 4px;
 }
 
 .handle-live-badge {
-  font-size: 9px;
+  font-size: var(--text-xs);
   font-weight: 700;
-  color: #3fb950;
-  background: rgba(63, 185, 80, 0.15);
+  color: var(--accent-success);
+  background: var(--accent-success-soft);
   padding: 1px 6px;
   border-radius: 8px;
   letter-spacing: 0.08em;
@@ -261,13 +307,13 @@ body.dnd-active .drag-underlay {
 /* Smart Terminal mode: non-collapsible drawer handle */
 .smart-terminal-mode .drawer-handle {
   cursor: default;
-  border-bottom-color: #238636;
+  border-bottom-color: var(--accent-success-strong);
 }
 
 /* ── Draggable Split Resizer ── */
 .split-resizer {
   flex-shrink: 0;
-  background: #1f2532;
+  background: var(--border);
   transition: background 0.15s;
   z-index: 25;
   position: relative;
@@ -275,7 +321,7 @@ body.dnd-active .drag-underlay {
 
 .split-resizer:hover,
 .split-resizer:active {
-  background: #58a6ff;
+  background: var(--accent-primary);
 }
 
 /* Side-by-side: vertical bar, drags horizontally */
@@ -303,7 +349,7 @@ body.dnd-active .drag-underlay {
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  background: #0b0e14;
+  background: var(--bg-main);
   padding: 4px 0 0 4px;
 }
 
@@ -328,7 +374,7 @@ body.dnd-active .drag-underlay {
 }
 
 .term-pane-resizer {
-  background: #1f2532;
+  background: var(--border);
   transition: background 0.15s ease;
   position: relative;
   z-index: 10;
@@ -337,7 +383,7 @@ body.dnd-active .drag-underlay {
 
 .term-pane-resizer:hover,
 .term-pane-resizer:active {
-  background: #58a6ff;
+  background: var(--accent-primary);
 }
 
 .term-pane-resizer.columns {
@@ -391,12 +437,12 @@ body.dnd-active .drag-underlay {
 .spinner {
   width: 60px;
   height: 60px;
-  border: 4px solid rgba(79, 156, 255, 0.1);
-  border-left-color: #4f9cff;
+  border: 4px solid var(--accent-primary-soft);
+  border-left-color: var(--accent-primary);
   border-radius: 50%;
   animation: spin 1s linear infinite;
   margin-bottom: 24px;
-  box-shadow: 0 0 20px rgba(79, 156, 255, 0.2);
+  box-shadow: 0 0 20px color-mix(in srgb, var(--accent-primary) 20%, transparent);
 }
 
 @keyframes spin {
@@ -408,26 +454,26 @@ body.dnd-active .drag-underlay {
 .loading-text {
   font-size: 1.5rem;
   font-weight: 600;
-  color: #ffffff;
+  color: var(--text-bright);
   margin-bottom: 8px;
   letter-spacing: 0.5px;
 }
 
 .loading-subtext {
   font-size: 0.9rem;
-  color: #8c92a5;
-  font-family: 'JetBrains Mono', monospace;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
 }
 
 .global-cursor-tracker {
   position: fixed;
   pointer-events: none;
-  background: rgba(59, 130, 246, 0.9);
+  background: color-mix(in srgb, var(--accent-primary) 90%, transparent);
   color: white;
   padding: 6px 12px;
   border-radius: 6px;
   font-size: 11px;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--font-mono);
   font-weight: 600;
   z-index: 10000;
   white-space: nowrap;
@@ -457,7 +503,7 @@ body.dnd-active .drag-underlay {
     flex-direction: row;
     align-items: center;
     border-right: none;
-    border-top: 1px solid #1f2532;
+    border-top: 1px solid var(--border);
     padding: 0 16px;
     overflow-x: auto;
   }
@@ -474,7 +520,8 @@ body.dnd-active .drag-underlay {
     justify-content: center;
   }
 
-  .sidebar-label {
+  .sidebar-label,
+  .sidebar-group {
     display: none;
   }
 
@@ -524,9 +571,9 @@ body.dnd-active .drag-underlay {
     align-items: center;
     gap: 10px;
     padding: 7px 14px;
-    background: rgba(239, 68, 68, 0.12);
-    border-bottom: 1px solid rgba(239, 68, 68, 0.35);
-    color: #fca5a5;
+    background: var(--accent-danger-soft);
+    border-bottom: 1px solid color-mix(in srgb, var(--accent-danger) 35%, transparent);
+    color: var(--accent-danger-text);
     font-size: 12px;
     flex-shrink: 0;
 }
@@ -540,9 +587,9 @@ body.dnd-active .drag-underlay {
 }
 
 .conn-lost-banner button {
-    background: rgba(239, 68, 68, 0.18);
-    border: 1px solid rgba(239, 68, 68, 0.4);
-    color: #fca5a5;
+    background: color-mix(in srgb, var(--accent-danger) 18%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent-danger) 40%, transparent);
+    color: var(--accent-danger-text);
     border-radius: 5px;
     padding: 3px 10px;
     font-size: 11px;
@@ -550,11 +597,60 @@ body.dnd-active .drag-underlay {
 }
 
 .conn-lost-banner button:hover {
-    background: rgba(239, 68, 68, 0.3);
+    background: color-mix(in srgb, var(--accent-danger) 30%, transparent);
 }
 
 .conn-lost-banner .conn-lost-dismiss {
     background: transparent;
     border-color: transparent;
     opacity: 0.7;
+}
+
+/* ── Terminal header buttons ── */
+.drawer-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.drawer-btn.is-open {
+  color: var(--text-main);
+  background: var(--bg-elevated);
+}
+
+.drawer-btn--tinted,
+.drawer-btn--tinted.is-open {
+  padding: 2px 7px;
+  font-weight: 500;
+  color: var(--text-main);
+  background: var(--accent-primary-soft);
+  border-color: color-mix(in srgb, var(--accent-primary) 30%, transparent);
+}
+
+.drawer-btn--tinted.is-open {
+  background: color-mix(in srgb, var(--accent-primary) 25%, transparent);
+  border-color: color-mix(in srgb, var(--accent-primary) 50%, transparent);
+}
+
+.drawer-btn--tinted svg {
+  color: var(--accent-primary);
+}
+
+.drawer-btn--pilot {
+  gap: 5px;
+  padding: 3px 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--text-bright);
+  background: linear-gradient(135deg, var(--accent-primary-strong), var(--accent-primary));
+  border: none;
+  border-radius: 6px;
 }

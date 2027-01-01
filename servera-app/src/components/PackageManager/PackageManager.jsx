@@ -7,7 +7,7 @@ import UpdateError from "./UpdateError";
 import "./PackageManager.css";
 
 export default function PackageManager() {
-    const [managerInfo, setManagerInfo] = useState({ name: "Package Manager", has_manager: true });
+    const [managerInfo, setManagerInfo] = useState({ has_manager: true });
     const [packages, setPackages] = useState([]);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState(null);
@@ -96,7 +96,7 @@ export default function PackageManager() {
         <div className="pm-container">
             <div className="pm-header">
                 <div>
-                    <h2>{managerInfo.name}</h2>
+                    <h2>System Updates</h2>
                     <p className="pm-subtitle">Keep your remote server secure and patched</p>
                 </div>
                 <button className="pm-action-btn" onClick={fetchUpdates} disabled={loading || isUpdating}>
@@ -133,7 +133,7 @@ export default function PackageManager() {
                 <div className="pm-terminal-overlay">
                     <div className="pm-terminal-header">
                         <span style={{ fontSize: '13px', fontWeight: 600, fontFamily: 'JetBrains Mono', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <TerminalSquare size={14} color="#10b981" /> upgrade execution log
+                            <TerminalSquare size={14} color="var(--accent-success)" /> upgrade execution log
                         </span>
                         <button className="pm-close-btn" onClick={() => setIsUpdating(false)} title="Close log">
                             <X size={16} />
@@ -161,7 +161,7 @@ export default function PackageManager() {
                                     <div className="pm-pkg-name">{pkg.name}</div>
                                     <div className="pm-pkg-versions">
                                         <span className="pm-v-old">{pkg.old_version}</span>
-                                        <span style={{ color: '#6b7280' }}>→</span>
+                                        <span style={{ color: 'var(--text-muted)' }}>→</span>
                                         <span className="pm-v-new">{pkg.new_version}</span>
                                     </div>
                                     <div className="pm-pkg-source">Repo: {pkg.source} • Arch: {pkg.arch}</div>

@@ -136,7 +136,7 @@ export default function PlaybookRunner() {
                 <div className="pb-error">
                     <AlertCircle size={16} />
                     <span>{error}</span>
-                    <button onClick={() => setError(null)} style={{ marginLeft: 'auto', background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer' }}>
+                    <button onClick={() => setError(null)} style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'var(--accent-danger)', cursor: 'pointer' }}>
                         <X size={14} />
                     </button>
                 </div>
@@ -173,7 +173,7 @@ export default function PlaybookRunner() {
             {/* Ansible playbooks */}
             {ansibleVersion && (
                 <div className="pb-section">
-                    <h3><FileCode size={16} style={{ color: '#ef4444' }} /> Ansible Playbooks ({playbooks.length})</h3>
+                    <h3><FileCode size={16} style={{ color: 'var(--accent-danger)' }} /> Ansible Playbooks ({playbooks.length})</h3>
                     {playbooks.length === 0 ? (
                         <div className="pb-empty">
                             <span>No playbooks found in standard locations</span>
@@ -183,7 +183,7 @@ export default function PlaybookRunner() {
                         <div className="pb-playbook-list">
                             {playbooks.map((pb, i) => (
                                 <div key={i} className="pb-playbook-item">
-                                    <FileCode size={16} style={{ color: '#ef4444', flexShrink: 0 }} />
+                                    <FileCode size={16} style={{ color: 'var(--accent-danger)', flexShrink: 0 }} />
                                     <span className="pb-playbook-name">{pb.name}</span>
                                     <span className="pb-playbook-path">{pb.path}</span>
                                     <button className="pb-run-btn" onClick={() => runDryRun(pb.path)} disabled={output?.running}
@@ -217,7 +217,7 @@ export default function PlaybookRunner() {
             {/* Terraform directories */}
             {terraformVersion && (
                 <div className="pb-section">
-                    <h3><BookOpen size={16} style={{ color: '#8b5cf6' }} /> Terraform Projects ({tfDirs.length})</h3>
+                    <h3><BookOpen size={16} style={{ color: 'var(--accent-violet)' }} /> Terraform Projects ({tfDirs.length})</h3>
                     {tfDirs.length === 0 ? (
                         <div className="pb-empty">
                             <span>No Terraform projects found</span>
@@ -226,7 +226,7 @@ export default function PlaybookRunner() {
                         <div className="pb-playbook-list">
                             {tfDirs.map((tf, i) => (
                                 <div key={i} className="pb-playbook-item">
-                                    <BookOpen size={16} style={{ color: '#8b5cf6', flexShrink: 0 }} />
+                                    <BookOpen size={16} style={{ color: 'var(--accent-violet)', flexShrink: 0 }} />
                                     <span className="pb-playbook-name">{tf.name}</span>
                                     <span className="pb-playbook-path">{tf.dir}</span>
                                     <button className="pb-run-btn terraform" onClick={() => runTerraform(tf.dir, 'plan')}
@@ -250,7 +250,7 @@ export default function PlaybookRunner() {
                     <div className="pb-empty">
                         <BookOpen size={32} opacity={0.4} />
                         <span>No IaC tools detected on this server</span>
-                        <span style={{ fontSize: 11, color: '#374151' }}>
+                        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                             Install Ansible or Terraform to unlock playbook management
                         </span>
                     </div>
@@ -266,7 +266,7 @@ export default function PlaybookRunner() {
                             {output.title}
                         </span>
                         <button onClick={() => setOutput(null)}
-                            style={{ background: 'none', border: 'none', color: '#6b7280', cursor: 'pointer' }}>
+                            style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
                             <X size={14} />
                         </button>
                     </div>

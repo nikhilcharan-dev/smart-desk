@@ -9,7 +9,7 @@
     width: 100%;
     min-width: 0;
     min-height: 0;
-    background: #0a0e17;
+    background: var(--bg-main);
     transition: all 0.2s ease;
 }
 
@@ -23,7 +23,7 @@
 
 .tp__header {
     height: 30px;
-    background: var(--th-bg-secondary, #111827);
+    background: var(--th-bg-secondary, var(--bg-surface));
     border-bottom: 1px solid var(--th-border, rgba(56, 78, 112, 0.35));
     display: flex;
     align-items: center;
@@ -42,15 +42,15 @@
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    background: var(--th-success, #10b981);
-    box-shadow: 0 0 6px rgba(16, 185, 129, 0.4);
+    background: var(--th-success, var(--accent-success));
+    box-shadow: 0 0 6px color-mix(in srgb, var(--accent-success) 40%, transparent);
     flex-shrink: 0;
 }
 
 .tp__title {
     font-size: 11px;
     font-weight: 600;
-    color: var(--th-text-secondary, #8b98b0);
+    color: var(--th-text-secondary, var(--text-secondary));
     text-transform: uppercase;
     letter-spacing: 0.05em;
 }
@@ -62,10 +62,10 @@
 }
 
 .tp__session-id {
-    font-size: 10px;
-    color: var(--th-text-muted, #5a6780);
-    font-family: 'JetBrains Mono', monospace;
-    background: var(--th-bg-surface, #1a2233);
+    font-size: var(--text-xs);
+    color: var(--th-text-muted, var(--text-muted));
+    font-family: var(--font-mono);
+    background: var(--th-bg-surface, var(--bg-elevated));
     padding: 2px 8px;
     border-radius: 4px;
 }
@@ -80,7 +80,7 @@
     background: transparent;
     border: none;
     cursor: pointer;
-    color: var(--th-text-muted, #5a6780);
+    color: var(--th-text-muted, var(--text-muted));
     opacity: 0;
     transition: all 0.15s;
 }
@@ -90,8 +90,8 @@
 }
 
 .tp__close-btn:hover {
-    background: var(--th-danger, #ef4444);
-    color: #fff;
+    background: var(--th-danger, var(--accent-danger));
+    color: var(--text-bright);
     opacity: 1;
 }
 
@@ -103,7 +103,7 @@
     flex: 1;
     min-height: 0;
     padding: 6px 0 0 8px;
-    background: #0a0e17;
+    background: var(--bg-main);
 }
 
 /* XTerm overrides */
@@ -113,21 +113,4 @@
 
 .tp .xterm-viewport {
     background-color: transparent !important;
-}
-
-.tp .xterm-viewport::-webkit-scrollbar {
-    width: 5px;
-}
-
-.tp .xterm-viewport::-webkit-scrollbar-track {
-    background: transparent;
-}
-
-.tp .xterm-viewport::-webkit-scrollbar-thumb {
-    background: rgba(56, 78, 112, 0.3);
-    border-radius: 3px;
-}
-
-.tp .xterm-viewport::-webkit-scrollbar-thumb:hover {
-    background: rgba(56, 78, 112, 0.5);
 }

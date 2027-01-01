@@ -5,9 +5,9 @@
   padding: 28px 36px 48px;
   height: 100%;
   overflow-y: auto;
-  background: #06080c;
+  background: var(--bg-sunken);
   font-family: var(--font-ui);
-  color: #f0f2f5;
+  color: var(--text-main);
 }
 
 /* ═══════════════════════════════════════
@@ -54,12 +54,12 @@
   width: 42px;
   height: 42px;
   border-radius: 12px;
-  background: linear-gradient(135deg, #1a2744, #0f1a30);
-  border: 1px solid rgba(79, 143, 255, 0.2);
+  background: linear-gradient(135deg, var(--bg-elevated), var(--bg-surface));
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 20%, transparent);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #4f8fff;
+  color: var(--accent-primary);
   flex-shrink: 0;
 }
 
@@ -76,7 +76,7 @@
   gap: 6px;
   margin-top: 3px;
   font-size: 11.5px;
-  color: #8b92a8;
+  color: var(--text-secondary);
 }
 
 .db-dot { opacity: 0.3; }
@@ -85,22 +85,22 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 10px;
+  font-size: var(--text-xs);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   padding: 2px 9px;
   border-radius: 20px;
-  background: rgba(34, 197, 94, 0.1);
-  color: #22c55e;
-  border: 1px solid rgba(34, 197, 94, 0.15);
+  background: var(--accent-success-soft);
+  color: var(--accent-success);
+  border: 1px solid var(--accent-success-soft);
 }
 
 .db-status-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #22c55e;
+  background: var(--accent-success);
   position: relative;
 }
 
@@ -111,7 +111,7 @@
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  background: #22c55e;
+  background: var(--accent-success);
   animation: dbPulse 2s infinite;
 }
 
@@ -128,23 +128,23 @@
 
 .db-uptime-chip {
   font-size: 11px;
-  font-family: 'JetBrains Mono', monospace;
-  color: #505872;
-  background: #0c0f16;
-  border: 1px solid #1a1f2e;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  background: var(--bg-main);
+  border: 1px solid var(--border);
   padding: 7px 13px;
   border-radius: 10px;
 }
 
-.db-uptime-chip span { color: #8b92a8; font-weight: 600; }
+.db-uptime-chip span { color: var(--text-secondary); font-weight: 600; }
 
 .db-refresh-btn {
   width: 36px;
   height: 36px;
   border-radius: 10px;
-  background: #0c0f16;
-  border: 1px solid #1a1f2e;
-  color: #8b92a8;
+  background: var(--bg-main);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -153,9 +153,9 @@
 }
 
 .db-refresh-btn:hover:not(:disabled) {
-  background: #12151e;
-  color: #f0f2f5;
-  border-color: #252b3d;
+  background: var(--bg-surface);
+  color: var(--text-main);
+  border-color: var(--border);
 }
 
 .spinning {
@@ -177,8 +177,8 @@
 }
 
 .db-gauge-card {
-  background: #0c0f16;
-  border: 1px solid #1a1f2e;
+  background: var(--bg-main);
+  border: 1px solid var(--border);
   border-radius: 14px;
   padding: 22px 18px;
   display: flex;
@@ -189,7 +189,7 @@
 }
 
 .db-gauge-card:hover {
-  border-color: #252b3d;
+  border-color: var(--border);
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3);
 }
 
@@ -207,14 +207,14 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 21px;
   font-weight: 700;
 }
 
 .db-gauge-val small {
-  font-size: 10px;
-  color: #505872;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
   font-weight: 500;
   margin-top: 1px;
 }
@@ -222,16 +222,16 @@
 .db-gauge-label {
   font-size: 11px;
   font-weight: 600;
-  color: #8b92a8;
+  color: var(--text-secondary);
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
 
 .db-gauge-sub {
-  font-size: 10.5px;
-  color: #505872;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
   margin-top: 3px;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--font-mono);
 }
 
 /* Network center content */
@@ -247,16 +247,16 @@
   align-items: center;
   gap: 3px;
   font-size: 12px;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--font-mono);
   font-weight: 700;
 }
 
-.db-net-line.up { color: #22c55e; }
-.db-net-line.dn { color: #4f8fff; }
+.db-net-line.up { color: var(--accent-success); }
+.db-net-line.dn { color: var(--accent-primary); }
 
 .db-net-unit {
   font-size: 8.5px;
-  color: #505872;
+  color: var(--text-muted);
   font-weight: 600;
   letter-spacing: 0.04em;
 }
@@ -286,14 +286,14 @@
    CARD BASE
    ═══════════════════════════════════════ */
 .db-card {
-  background: #0c0f16;
-  border: 1px solid #1a1f2e;
+  background: var(--bg-main);
+  border: 1px solid var(--border);
   border-radius: 14px;
   padding: 18px 20px;
   transition: border-color 0.2s;
 }
 
-.db-card:hover { border-color: #252b3d; }
+.db-card:hover { border-color: var(--border); }
 
 .db-card-header {
   display: flex;
@@ -320,7 +320,7 @@
 }
 
 .db-card-badge {
-  font-size: 10px;
+  font-size: var(--text-xs);
   font-weight: 600;
   padding: 3px 9px;
   border-radius: 6px;
@@ -344,16 +344,16 @@
 .db-chart svg { position: absolute; top: 0; left: 0; }
 
 .db-chart-tick {
-  font-size: 10px;
-  fill: #505872;
+  font-size: var(--text-xs);
+  fill: var(--text-muted);
 }
 
 .db-chart-tip {
   position: absolute;
   top: 10px;
   padding: 8px 10px;
-  background: #0c0f16;
-  border: 1px solid #1a1f2e;
+  background: var(--bg-main);
+  border: 1px solid var(--border);
   border-radius: 8px;
   font-size: 12px;
   line-height: 1.7;
@@ -375,9 +375,9 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: #505872;
+  color: var(--text-muted);
   padding: 0 6px 8px;
-  border-bottom: 1px solid #1a1f2e;
+  border-bottom: 1px solid var(--border);
 }
 
 .db-proc-table td {
@@ -391,9 +391,9 @@
 }
 
 .db-proc-name {
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--font-mono);
   font-weight: 500;
-  color: #f0f2f5;
+  color: var(--text-main);
   max-width: 100px;
   white-space: nowrap;
   overflow: hidden;
@@ -401,9 +401,9 @@
 }
 
 .db-proc-pid {
-  color: #505872;
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 10.5px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
 }
 
 .db-proc-bar-wrap {
@@ -415,7 +415,7 @@
 .db-proc-bar {
   flex: 1;
   height: 4px;
-  background: #1a1f2e;
+  background: var(--bg-elevated);
   border-radius: 2px;
   overflow: hidden;
   min-width: 40px;
@@ -428,8 +428,8 @@
 }
 
 .db-proc-bar-val {
-  font-size: 10.5px;
-  font-family: 'JetBrains Mono', monospace;
+  font-size: var(--text-xs);
+  font-family: var(--font-mono);
   font-weight: 600;
   min-width: 28px;
   text-align: right;
@@ -448,7 +448,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  background: #12151e;
+  background: var(--bg-surface);
   border-radius: 10px;
   padding: 11px 13px;
 }
@@ -457,8 +457,8 @@
   width: 30px;
   height: 30px;
   border-radius: 8px;
-  background: rgba(79, 143, 255, 0.08);
-  color: #4f8fff;
+  background: var(--accent-primary-soft);
+  color: var(--accent-primary);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -476,16 +476,16 @@
 }
 
 .db-disk-usage {
-  font-size: 10px;
-  color: #505872;
-  font-family: 'JetBrains Mono', monospace;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
   margin-top: 1px;
 }
 
 .db-disk-bar {
   width: 100%;
   height: 3px;
-  background: #1a1f2e;
+  background: var(--bg-elevated);
   border-radius: 2px;
   margin-top: 5px;
   overflow: hidden;
@@ -500,7 +500,7 @@
 .db-disk-pct {
   font-size: 14px;
   font-weight: 700;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--font-mono);
   min-width: 36px;
   text-align: right;
 }
@@ -516,8 +516,8 @@
 }
 
 .db-qi-card {
-  background: #0c0f16;
-  border: 1px solid #1a1f2e;
+  background: var(--bg-main);
+  border: 1px solid var(--border);
   border-radius: 14px;
   padding: 16px 18px;
   display: flex;
@@ -526,7 +526,7 @@
   transition: border-color 0.2s;
 }
 
-.db-qi-card:hover { border-color: #252b3d; }
+.db-qi-card:hover { border-color: var(--border); }
 
 .db-qi-icon {
   width: 38px;
@@ -544,8 +544,8 @@
 }
 
 .db-qi-label {
-  font-size: 10.5px;
-  color: #505872;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -554,12 +554,12 @@
 .db-qi-value {
   font-size: 15px;
   font-weight: 700;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--font-mono);
   margin-top: 2px;
 }
 
 .db-qi-na {
-  color: #505872 !important;
+  color: var(--text-muted) !important;
   font-size: 12px;
   font-weight: 500;
 }
@@ -583,7 +583,7 @@
    SKELETONS
    ═══════════════════════════════════════ */
 .skeleton {
-  background: #1a1f2e;
+  background: var(--bg-elevated);
   background-image: linear-gradient(90deg,
     rgba(255,255,255,0) 0,
     rgba(255,255,255,0.04) 20%,

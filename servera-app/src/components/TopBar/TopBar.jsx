@@ -40,12 +40,15 @@ function MetricsStrip({ onOpen }) {
 
     return (
         <button className="topbar-metrics" onClick={onOpen} title="Open System Monitor">
-            {gauges.map(([name, Icon, pct]) => (
-                <span key={name} className={`topbar-metric ${loadClass(pct)}`} title={`${name} ${pct}%`}>
-                    <Icon size={11} aria-label={name} />
-                    {pct}%
-                </span>
-            ))}
+            {gauges.map((gauge) => {
+                const [name, Icon, pct] = gauge;
+                return (
+                    <span key={name} className={`topbar-metric ${loadClass(pct)}`} title={`${name} ${pct}%`}>
+                        <Icon size={11} aria-label={name} />
+                        {pct}%
+                    </span>
+                );
+            })}
             {m.rx != null && (
                 <span className="topbar-metric topbar-metric-net" title="Network, MB/s up and down">
                     <ArrowUp size={10} />{m.tx.toFixed(2)}

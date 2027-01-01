@@ -143,9 +143,9 @@ export default function ImportWizard({ onComplete, onCancel, mode = "import", in
     const renderStep1 = () => (
         <div className="wizard-content">
             <div className="detection-card">
-                <FileSearch size={48} color="#58a6ff" style={{ marginBottom: 16 }} />
+                <FileSearch size={48} color="var(--accent-primary)" style={{ marginBottom: 16 }} />
                 <h3>SSH Config Detected</h3>
-                <p style={{ color: "#8b949e", marginTop: 8 }}>
+                <p style={{ color: "var(--text-secondary)", marginTop: 8 }}>
                     We found an SSH config file on your system. Importing it will instantly add your server profiles to Servera.
                 </p>
                 <div className="path-preview-container">
@@ -158,12 +158,12 @@ export default function ImportWizard({ onComplete, onCancel, mode = "import", in
                     </button>
                 </div>
                 {detection?.exists ? (
-                    <div style={{ fontSize: 13, color: "#3fb950", display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 12 }}>
+                    <div style={{ fontSize: 13, color: "var(--accent-success)", display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 12 }}>
                         <CheckCircle size={14} />
                         {detection.entry_count === "..." ? "Custom file selected" : `Found ${detection.entry_count} host definitions`}
                     </div>
                 ) : (
-                    <div style={{ fontSize: 13, color: "#f85149", marginTop: 12 }}>
+                    <div style={{ fontSize: 13, color: "var(--accent-danger)", marginTop: 12 }}>
                         Could not find config at default location.
                     </div>
                 )}
@@ -185,7 +185,7 @@ export default function ImportWizard({ onComplete, onCancel, mode = "import", in
     const renderStep2 = () => (
         <div className="wizard-content">
             <h3>{mode === 'gateway' ? 'Select Gateway Tunnels' : 'Select Profiles to Import'}</h3>
-            <p style={{ color: "#8b949e", fontSize: 13, marginBottom: 16 }}>
+            <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 16 }}>
                 Choose which servers you want to {mode === 'gateway' ? 'establish tunnels for' : 'add to your dashboard'}.
             </p>
 
@@ -232,7 +232,7 @@ export default function ImportWizard({ onComplete, onCancel, mode = "import", in
                                 <td>{entry.user || "root"}</td>
                                 <td>
                                     {entry.is_wireguard ? (
-                                        <div className="tunnel-badge" style={{ borderColor: '#238636', background: 'rgba(35, 134, 54, 0.1)', color: '#3fb950' }}>
+                                        <div className="tunnel-badge" style={{ borderColor: 'var(--accent-success-strong)', background: 'color-mix(in srgb, var(--accent-success-strong) 10%, transparent)', color: 'var(--accent-success)' }}>
                                             <Shield size={10} /> WireGuard VPN
                                         </div>
                                     ) : (entry.local_forwards?.length > 0 || entry.remote_forwards?.length > 0) ? (
@@ -241,7 +241,7 @@ export default function ImportWizard({ onComplete, onCancel, mode = "import", in
                                             {entry.local_forwards.length + entry.remote_forwards.length} rules
                                         </div>
                                     ) : (
-                                        <span style={{ color: '#484f58', fontSize: 11 }}>None</span>
+                                        <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>None</span>
                                     )}
                                 </td>
                                 <td>
@@ -282,7 +282,7 @@ export default function ImportWizard({ onComplete, onCancel, mode = "import", in
                     <CheckCircle size={64} />
                 </div>
                 <h2>{result?.type === 'gateways' ? 'Gateways Established!' : 'Import Successful!'}</h2>
-                <p style={{ color: "#8b949e", marginTop: 12 }}>
+                <p style={{ color: "var(--text-secondary)", marginTop: 12 }}>
                     {result?.type === 'gateways' ? (
                         <>Successfully established <strong>{result.imported}</strong> SSH tunnels.</>
                     ) : (
@@ -312,7 +312,7 @@ export default function ImportWizard({ onComplete, onCancel, mode = "import", in
             </div>
 
             {error && (
-                <div style={{ background: "#f8514920", border: "1px solid #f85149", padding: 12, borderRadius: 6, color: "#f85149", fontSize: 13, marginBottom: 20 }}>
+                <div style={{ background: "var(--accent-danger-soft)", border: "1px solid var(--accent-danger)", padding: 12, borderRadius: 6, color: "var(--accent-danger)", fontSize: 13, marginBottom: 20 }}>
                     {error}
                 </div>
             )}

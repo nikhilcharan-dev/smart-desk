@@ -27,7 +27,7 @@ import ErrorBoundary from './components/ErrorBoundary.jsx'
 invoke('disconnect_all').catch(() => {})
 
 createRoot(document.getElementById('root')).render(
-    <ErrorBoundary>
+    <ErrorBoundary fullScreen>
         <App />
     </ErrorBoundary>
 )

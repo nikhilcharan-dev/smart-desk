@@ -2,9 +2,9 @@
     padding: 32px 40px;
     height: 100%;
     overflow-y: auto;
-    background: #0b0e14;
+    background: var(--bg-main);
     font-family: var(--font-ui);
-    color: #e5e7eb;
+    color: var(--text-main);
 }
 
 .um-header {
@@ -18,22 +18,22 @@
     margin: 0 0 4px 0;
     font-size: 24px;
     font-weight: 700;
-    color: #fff;
+    color: var(--text-bright);
 }
 
 .um-subtitle {
     margin: 0;
     font-size: 13px;
-    color: #9ca3af;
+    color: var(--text-secondary);
 }
 
 .um-action-btn {
     display: flex;
     align-items: center;
     gap: 6px;
-    background: #1f2532;
+    background: var(--border);
     border: 1px solid transparent;
-    color: #d1d5db;
+    color: var(--text-main);
     padding: 8px 14px;
     border-radius: 6px;
     font-size: 13px;
@@ -43,27 +43,27 @@
 }
 
 .um-action-btn:hover {
-    background: #2b3344;
+    background: var(--border-strong);
 }
 
 .um-action-btn.success {
-    background: rgba(16, 185, 129, 0.1);
-    color: #10b981;
-    border-color: rgba(16, 185, 129, 0.2);
+    background: var(--accent-success-soft);
+    color: var(--accent-success);
+    border-color: color-mix(in srgb, var(--accent-success) 20%, transparent);
 }
 
 .um-action-btn.success:hover {
-    background: rgba(16, 185, 129, 0.2);
+    background: color-mix(in srgb, var(--accent-success) 20%, transparent);
 }
 
 .um-action-btn.danger {
-    background: rgba(239, 68, 68, 0.1);
-    color: #ef4444;
-    border-color: rgba(239, 68, 68, 0.2);
+    background: var(--accent-danger-soft);
+    color: var(--accent-danger);
+    border-color: color-mix(in srgb, var(--accent-danger) 20%, transparent);
 }
 
 .um-action-btn.danger:hover {
-    background: rgba(239, 68, 68, 0.2);
+    background: color-mix(in srgb, var(--accent-danger) 20%, transparent);
 }
 
 /* Status Card */
@@ -74,19 +74,19 @@
     padding: 24px;
     border-radius: 12px;
     margin-bottom: 32px;
-    border: 1px solid #1f2532;
-    background: #11141d;
+    border: 1px solid var(--border);
+    background: var(--bg-surface);
     transition: all 0.3s;
 }
 
 .um-status-card[data-status="active"] {
-    border-color: rgba(16, 185, 129, 0.3);
-    background: rgba(16, 185, 129, 0.05);
+    border-color: color-mix(in srgb, var(--accent-success) 30%, transparent);
+    background: color-mix(in srgb, var(--accent-success) 5%, transparent);
 }
 
 .um-status-card[data-status="inactive"] {
-    border-color: rgba(239, 68, 68, 0.3);
-    background: rgba(239, 68, 68, 0.05);
+    border-color: color-mix(in srgb, var(--accent-danger) 30%, transparent);
+    background: color-mix(in srgb, var(--accent-danger) 5%, transparent);
 }
 
 .um-status-icon {
@@ -96,18 +96,18 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: #1f2532;
-    color: #9ca3af;
+    background: var(--border);
+    color: var(--text-secondary);
 }
 
 .um-status-card[data-status="active"] .um-status-icon {
-    background: rgba(16, 185, 129, 0.2);
-    color: #10b981;
+    background: color-mix(in srgb, var(--accent-success) 20%, transparent);
+    color: var(--accent-success);
 }
 
 .um-status-card[data-status="inactive"] .um-status-icon {
-    background: rgba(239, 68, 68, 0.2);
-    color: #ef4444;
+    background: color-mix(in srgb, var(--accent-danger) 20%, transparent);
+    color: var(--accent-danger);
 }
 
 .um-status-text h3 {
@@ -117,17 +117,17 @@
 }
 
 .um-status-card[data-status="active"] .um-status-text h3 {
-    color: #10b981;
+    color: var(--accent-success);
 }
 
 .um-status-card[data-status="inactive"] .um-status-text h3 {
-    color: #ef4444;
+    color: var(--accent-danger);
 }
 
 .um-status-text p {
     margin: 0;
     font-size: 13px;
-    color: #9ca3af;
+    color: var(--text-secondary);
 }
 
 /* Controls Header */
@@ -141,13 +141,13 @@
 .um-controls h3 {
     margin: 0;
     font-size: 16px;
-    color: #e5e7eb;
+    color: var(--text-main);
 }
 
 /* Tables and Cards */
 .um-card {
-    background: #11141d;
-    border: 1px solid #1f2532;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
     border-radius: 12px;
     padding: 24px;
 }
@@ -161,14 +161,14 @@
 .um-input-group label {
     font-size: 11px;
     text-transform: uppercase;
-    color: #6b7280;
+    color: var(--text-muted);
     font-weight: 600;
 }
 
 .um-input {
-    background: #0b0e14;
-    border: 1px solid #2d3748;
-    color: #e5e7eb;
+    background: var(--bg-main);
+    border: 1px solid var(--border-strong);
+    color: var(--text-main);
     padding: 10px 14px;
     border-radius: 6px;
     font-family: inherit;
@@ -178,16 +178,16 @@
 }
 
 .um-input:focus {
-    border-color: #3b82f6;
+    border-color: var(--accent-primary);
 }
 
 .um-btn {
     display: flex;
     align-items: center;
     gap: 8px;
-    background: #1f2532;
+    background: var(--border);
     border: 1px solid transparent;
-    color: #e5e7eb;
+    color: var(--text-main);
     padding: 8px 16px;
     border-radius: 6px;
     font-size: 13px;
@@ -197,21 +197,21 @@
 }
 
 .um-btn:hover {
-    background: #2b3344;
+    background: var(--border-strong);
 }
 
 .um-btn.active {
-    background: #3b82f6;
-    color: #fff;
+    background: var(--accent-primary);
+    color: var(--text-bright);
 }
 
 .um-btn.primary {
-    background: #3b82f6;
-    color: #fff;
+    background: var(--accent-primary);
+    color: var(--text-bright);
 }
 
 .um-btn.primary:hover:not(:disabled) {
-    background: #2563eb;
+    background: var(--accent-primary-strong);
 }
 
 .um-btn.primary:disabled {
@@ -229,18 +229,18 @@
 .um-table th {
     text-align: left;
     padding: 16px 20px;
-    color: #6b7280;
+    color: var(--text-muted);
     font-size: 11px;
     text-transform: uppercase;
     font-weight: 700;
     background: rgba(31, 37, 50, 0.3);
-    border-bottom: 1px solid #1f2532;
+    border-bottom: 1px solid var(--border);
 }
 
 .um-table td {
     padding: 16px 20px;
-    border-bottom: 1px solid #1f2532;
-    color: #d1d5db;
+    border-bottom: 1px solid var(--border);
+    color: var(--text-main);
 }
 
 .um-table tr:last-child td {
@@ -252,12 +252,12 @@
 }
 
 .um-mono {
-    font-family: 'JetBrains Mono', monospace;
+    font-family: var(--font-mono);
 }
 
 .um-badge.allow {
-    color: #10b981;
-    background: rgba(16, 185, 129, 0.1);
+    color: var(--accent-success);
+    background: var(--accent-success-soft);
     padding: 4px 8px;
     border-radius: 4px;
     font-size: 11px;
@@ -265,8 +265,8 @@
 }
 
 .um-badge.deny {
-    color: #ef4444;
-    background: rgba(239, 68, 68, 0.1);
+    color: var(--accent-danger);
+    background: var(--accent-danger-soft);
     padding: 4px 8px;
     border-radius: 4px;
     font-size: 11px;
@@ -276,7 +276,7 @@
 .um-icon-btn.danger {
     background: transparent;
     border: none;
-    color: #9ca3af;
+    color: var(--text-secondary);
     padding: 8px;
     border-radius: 6px;
     cursor: pointer;
@@ -284,14 +284,14 @@
 }
 
 .um-icon-btn.danger:hover {
-    background: rgba(239, 68, 68, 0.1);
-    color: #ef4444;
+    background: var(--accent-danger-soft);
+    color: var(--accent-danger);
 }
 
 .um-empty-state {
     padding: 40px;
     text-align: center;
-    color: #6b7280;
+    color: var(--text-muted);
 }
 
 .um-empty-state p {
@@ -307,7 +307,7 @@
     border-radius: 8px;
     margin-bottom: 20px;
     font-size: 13px;
-    background: rgba(239, 68, 68, 0.1);
-    border: 1px solid rgba(239, 68, 68, 0.2);
-    color: #ef4444;
+    background: var(--accent-danger-soft);
+    border: 1px solid color-mix(in srgb, var(--accent-danger) 20%, transparent);
+    color: var(--accent-danger);
 }

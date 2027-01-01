@@ -6,27 +6,27 @@ import { Network, RefreshCw, Search, X, Globe, Shield, Database, Server, Ban } f
 import './PortScanner.css';
 
 const KNOWN_PORTS = {
-    22: { name: 'SSH', color: '#10b981' },
-    80: { name: 'HTTP', color: '#3b82f6' },
-    443: { name: 'HTTPS', color: '#3b82f6' },
-    3000: { name: 'Dev Server', color: '#f59e0b' },
-    3306: { name: 'MySQL', color: '#8b5cf6' },
-    5432: { name: 'PostgreSQL', color: '#8b5cf6' },
-    6379: { name: 'Redis', color: '#ef4444' },
-    8080: { name: 'HTTP Alt', color: '#3b82f6' },
-    8443: { name: 'HTTPS Alt', color: '#3b82f6' },
-    27017: { name: 'MongoDB', color: '#10b981' },
-    9090: { name: 'Prometheus', color: '#f59e0b' },
-    9200: { name: 'Elasticsearch', color: '#f59e0b' },
-    5000: { name: 'Flask/Dev', color: '#f59e0b' },
-    8888: { name: 'Jupyter', color: '#f59e0b' },
-    21: { name: 'FTP', color: '#6b7280' },
-    25: { name: 'SMTP', color: '#6b7280' },
-    53: { name: 'DNS', color: '#10b981' },
-    993: { name: 'IMAPS', color: '#6b7280' },
-    995: { name: 'POP3S', color: '#6b7280' },
-    2049: { name: 'NFS', color: '#6b7280' },
-    11211: { name: 'Memcached', color: '#ef4444' },
+    22: { name: 'SSH', color: 'var(--accent-success)' },
+    80: { name: 'HTTP', color: 'var(--accent-primary)' },
+    443: { name: 'HTTPS', color: 'var(--accent-primary)' },
+    3000: { name: 'Dev Server', color: 'var(--accent-warning)' },
+    3306: { name: 'MySQL', color: 'var(--accent-violet)' },
+    5432: { name: 'PostgreSQL', color: 'var(--accent-violet)' },
+    6379: { name: 'Redis', color: 'var(--accent-danger)' },
+    8080: { name: 'HTTP Alt', color: 'var(--accent-primary)' },
+    8443: { name: 'HTTPS Alt', color: 'var(--accent-primary)' },
+    27017: { name: 'MongoDB', color: 'var(--accent-success)' },
+    9090: { name: 'Prometheus', color: 'var(--accent-warning)' },
+    9200: { name: 'Elasticsearch', color: 'var(--accent-warning)' },
+    5000: { name: 'Flask/Dev', color: 'var(--accent-warning)' },
+    8888: { name: 'Jupyter', color: 'var(--accent-warning)' },
+    21: { name: 'FTP', color: 'var(--text-muted)' },
+    25: { name: 'SMTP', color: 'var(--text-muted)' },
+    53: { name: 'DNS', color: 'var(--accent-success)' },
+    993: { name: 'IMAPS', color: 'var(--text-muted)' },
+    995: { name: 'POP3S', color: 'var(--text-muted)' },
+    2049: { name: 'NFS', color: 'var(--text-muted)' },
+    11211: { name: 'Memcached', color: 'var(--accent-danger)' },
 };
 
 // Decorates a backend PortEntry with the well-known service name and colour.
@@ -36,7 +36,7 @@ function decoratePort(p) {
         ...p,
         process: p.process || 'unknown',
         service: known?.name || `Port ${p.port}`,
-        color: known?.color || '#6b7280',
+        color: known?.color || 'var(--text-muted)',
     };
 }
 

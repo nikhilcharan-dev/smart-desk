@@ -32,8 +32,8 @@
     width: 44px;
     height: 44px;
     border-radius: 12px;
-    background: rgba(79, 124, 255, 0.12);
-    border: 1px solid rgba(79, 124, 255, 0.3);
+    background: var(--accent-primary-soft);
+    border: 1px solid color-mix(in srgb, var(--accent-primary) 30%, transparent);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -45,7 +45,7 @@
     font-size: 22px;
     font-weight: 700;
     margin: 0;
-    color: #fff;
+    color: var(--text-bright);
     letter-spacing: 0.5px;
 }
 
@@ -76,7 +76,7 @@
     align-items: center;
     gap: 8px;
     background: var(--accent-primary);
-    color: #fff;
+    color: var(--text-bright);
     border: none;
     border-radius: 8px;
     padding: 8px 16px;
@@ -84,11 +84,11 @@
     font-weight: 600;
     cursor: pointer;
     transition: all 0.15s ease;
-    box-shadow: 0 2px 10px rgba(79, 124, 255, 0.25);
+    box-shadow: 0 2px 10px color-mix(in srgb, var(--accent-primary) 25%, transparent);
 }
 
 .vm-btn-primary:hover {
-    background: #3d68e6;
+    background: var(--accent-primary-strong);
     transform: translateY(-1px);
 }
 
@@ -113,7 +113,7 @@
 }
 
 .vm-btn-secondary.success {
-    background: rgba(32, 190, 56, 0.15);
+    background: var(--accent-success-soft);
     border-color: var(--accent-success);
     color: var(--accent-success);
 }
@@ -170,8 +170,8 @@
 }
 
 .vm-category-item.active {
-    background: rgba(79, 124, 255, 0.12);
-    color: #fff;
+    background: var(--accent-primary-soft);
+    color: var(--text-bright);
 }
 
 .vm-cat-icon {
@@ -230,7 +230,7 @@
 }
 
 .vm-search-input::placeholder {
-    color: #616882;
+    color: var(--text-muted);
 }
 
 .vm-search-clear {
@@ -253,7 +253,7 @@
 }
 
 .vm-empty-icon {
-    color: #3b4258;
+    color: var(--text-muted);
 }
 
 .vm-state-empty h3 {
@@ -289,7 +289,7 @@
 }
 
 .vm-card:hover {
-    border-color: rgba(79, 124, 255, 0.4);
+    border-color: color-mix(in srgb, var(--accent-primary) 40%, transparent);
     box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
 }
 
@@ -336,7 +336,7 @@
 
 .vm-icon-btn.danger:hover {
     color: var(--accent-danger);
-    background: rgba(255, 92, 92, 0.12);
+    background: var(--accent-danger-soft);
 }
 
 .vm-card-body {
@@ -349,7 +349,7 @@
     font-size: 15px;
     font-weight: 600;
     margin: 0;
-    color: #fff;
+    color: var(--text-bright);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -365,7 +365,7 @@
 
 .vm-card-meta code {
     font-family: var(--font-mono);
-    color: #a8b2d1;
+    color: var(--text-secondary);
     background: rgba(255, 255, 255, 0.04);
     padding: 1px 4px;
     border-radius: 4px;
@@ -386,7 +386,7 @@
 .vm-secret-text {
     font-family: var(--font-mono);
     font-size: 12px;
-    color: #8b92ad;
+    color: var(--text-secondary);
     letter-spacing: 1px;
     white-space: nowrap;
     overflow: hidden;
@@ -405,9 +405,9 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    background: rgba(79, 124, 255, 0.2);
-    border: 1px solid rgba(79, 124, 255, 0.4);
-    color: #fff;
+    background: color-mix(in srgb, var(--accent-primary) 20%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent-primary) 40%, transparent);
+    color: var(--text-bright);
     border-radius: 6px;
     padding: 4px 10px;
     font-size: 12px;
@@ -421,7 +421,7 @@
 }
 
 .vm-copy-pill.success {
-    background: rgba(32, 190, 56, 0.25);
+    background: color-mix(in srgb, var(--accent-success) 25%, transparent);
     border-color: var(--accent-success);
     color: var(--accent-success);
 }
@@ -445,7 +445,7 @@
 }
 
 .vm-tag {
-    font-size: 10px;
+    font-size: var(--text-xs);
     color: var(--text-muted);
     background: rgba(255, 255, 255, 0.05);
     border-radius: 4px;
@@ -471,7 +471,7 @@
 .vm-modal {
     width: 540px;
     max-width: 95vw;
-    background: #141824;
+    background: var(--bg-surface);
     border: 1px solid var(--border);
     border-radius: 16px;
     box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
@@ -666,9 +666,9 @@
     position: fixed;
     bottom: 24px;
     right: 24px;
-    background: #1b2030;
+    background: var(--bg-elevated);
     border: 1px solid var(--accent-success);
-    color: #fff;
+    color: var(--text-bright);
     padding: 10px 18px;
     border-radius: 10px;
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);

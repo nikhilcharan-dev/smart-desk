@@ -134,7 +134,7 @@ export default function FleetRunner() {
                 <div className="fr-empty">
                     <Zap size={32} opacity={0.3} />
                     <span>Select servers, enter a command, and hit Run</span>
-                    <span style={{ fontSize: 11, color: '#374151' }}>Commands execute in parallel across all selected servers</span>
+                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Commands execute in parallel across all selected servers</span>
                 </div>
             )}
         </div>

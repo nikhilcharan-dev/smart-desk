@@ -366,7 +366,7 @@ export default function CommandHistoryPanel({
                                         title="Copy to clipboard"
                                     >
                                         {copiedId === item.id ? (
-                                            <span style={{ color: "#22c55e", display: "flex", alignItems: "center", gap: 3 }}>
+                                            <span style={{ color: "var(--accent-success)", display: "flex", alignItems: "center", gap: 3 }}>
                                                 <Check size={10} /> Copied
                                             </span>
                                         ) : (

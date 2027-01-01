@@ -5,6 +5,7 @@ import { MAIN_SESSION_ID } from '../../utils/terminal';
 import { formatRemoteError } from '../../utils/errors';
 import { ScrollText, RefreshCw, Search, X, Pause, Play, Trash2, Bot, Loader2, FolderOpen, Folder, File, ArrowUp, ChevronRight, Radio, Square } from 'lucide-react';
 import './LogViewer.css';
+import { clickable } from "../../utils/a11y";
 
 const LOG_PRESETS = [
     { label: 'Syslog', path: '/var/log/syslog' },
@@ -134,7 +135,7 @@ function RemoteFilePicker({ onSelect, onClose }) {
                         <div
                             key={entry.path}
                             className={`rfp-entry ${entry.is_dir ? 'dir' : 'file'} ${selected?.path === entry.path ? 'selected' : ''}`}
-                            onClick={() => entry.is_dir ? setCurrentPath(entry.path) : setSelected(entry)}
+                            {...clickable(() => entry.is_dir ? setCurrentPath(entry.path) : setSelected(entry))}
                             onDoubleClick={() => !entry.is_dir && onSelect(entry.path)}
                             title={entry.path}
                         >

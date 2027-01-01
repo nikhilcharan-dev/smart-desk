@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { MAIN_SESSION_ID } from "../../utils/terminal";
 import "./SmartTerminal.css";
+import { clickable } from "../../utils/a11y";
 
 /* ──────────────────────────────────
    PLAN PARSER
@@ -141,6 +142,7 @@ const HARD_TIMEOUT_MS = 6 * 60 * 60 * 1000;
    THEMES
    ────────────────────────────────── */
 
+// colors:off (theme swatches)
 const THEMES = [
     { id: "github-dark",  name: "GitHub Dark",    swatch: "#0d1117", accent: "#58a6ff" },
     { id: "dracula",      name: "Dracula",         swatch: "#282a36", accent: "#bd93f9" },
@@ -149,6 +151,7 @@ const THEMES = [
     { id: "solarized",    name: "Solarized Dark",  swatch: "#002b36", accent: "#268bd2" },
     { id: "one-dark",     name: "One Dark",        swatch: "#282c34", accent: "#61afef" },
 ];
+// colors:on
 
 /* ──────────────────────────────────
    SMART TERMINAL COMPONENT
@@ -1206,7 +1209,7 @@ export default function SmartTerminal({
                         <div 
                             key={session.id} 
                             className={`op-session-item ${session.id === activeSessionId ? "active" : ""}`}
-                            onClick={() => switchSession(session.id)}
+                            {...clickable(() => switchSession(session.id))}
                         >
                             <MessageSquare size={14} className="session-icon" />
                             <div className="session-info">
@@ -1237,7 +1240,7 @@ export default function SmartTerminal({
                                 <PanelLeftOpen size={16} />
                             </button>
                         )}
-                        <Sparkles size={18} color="#79c0ff" />
+                        <Sparkles size={18} color="var(--accent-primary)" />
                         <span className="op-title">OpsPilot</span>
                         <span className="op-badge">AI Terminal</span>
                     </div>
@@ -1259,7 +1262,7 @@ export default function SmartTerminal({
                     <div className="op-layout-toggle" style={{ border: 'none' }}>
                         <button
                             className="op-layout-btn"
-                            style={{ background: '#1f6feb', color: 'white', borderRadius: 4, padding: '4px 10px' }}
+                            style={{ background: 'var(--accent-primary-strong)', color: 'white', borderRadius: 4, padding: '4px 10px' }}
                             onClick={handleNewChat}
                             title="New Chat"
                         >
@@ -1372,7 +1375,7 @@ export default function SmartTerminal({
             <div className="op-timeline">
                 {timeline.length === 0 && !aiLoading && (
                     <div className="op-empty-state">
-                        <Sparkles size={40} color="#30363d" />
+                        <Sparkles size={40} color="var(--border-strong)" />
                         <h3>What would you like to do?</h3>
                         <p>Describe a task and OpsPilot will generate commands for you to review and execute.</p>
                         <div className="op-suggestions">

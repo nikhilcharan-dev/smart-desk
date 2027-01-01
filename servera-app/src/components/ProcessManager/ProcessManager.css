@@ -2,7 +2,7 @@
     height: 100%;
     display: flex;
     flex-direction: column;
-    background: #0b0e14;
+    background: var(--bg-main);
     font-family: var(--font-ui);
     overflow: hidden;
 }
@@ -20,20 +20,20 @@
 }
 
 .pm-icon {
-    color: #4f9cff;
+    color: var(--accent-primary);
 }
 
 .pm-title {
     font-size: 22px;
     font-weight: 700;
-    color: #fff;
+    color: var(--text-bright);
     margin: 0;
 }
 
 .pm-count {
     font-size: 12px;
-    color: #6b7280;
-    background: #1f2937;
+    color: var(--text-muted);
+    background: var(--bg-elevated);
     padding: 2px 10px;
     border-radius: 12px;
     margin-left: auto;
@@ -50,31 +50,31 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    background: #11141b;
-    border: 1px solid #1f2532;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
     border-radius: 8px;
     padding: 0 12px;
     height: 36px;
-    color: #6b7280;
+    color: var(--text-muted);
 }
 
 .pm-search input {
     flex: 1;
     background: transparent;
     border: none;
-    color: #e5e7eb;
+    color: var(--text-main);
     font-size: 13px;
     outline: none;
 }
 
 .pm-search input::placeholder {
-    color: #4b5563;
+    color: var(--text-muted);
 }
 
 .pm-clear {
     background: transparent;
     border: none;
-    color: #6b7280;
+    color: var(--text-muted);
     cursor: pointer;
     display: flex;
     padding: 4px;
@@ -82,17 +82,17 @@
 }
 
 .pm-clear:hover {
-    color: #ef4444;
-    background: rgba(239, 68, 68, 0.1);
+    color: var(--accent-danger);
+    background: var(--accent-danger-soft);
 }
 
 .pm-btn {
     display: flex;
     align-items: center;
     gap: 6px;
-    background: #11141b;
-    border: 1px solid #1f2532;
-    color: #9ca3af;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
     font-size: 12px;
     padding: 0 14px;
     height: 36px;
@@ -103,13 +103,13 @@
 }
 
 .pm-btn:hover {
-    background: #1c2230;
-    color: #e5e7eb;
+    background: var(--bg-elevated);
+    color: var(--text-main);
 }
 
 .pm-btn.active {
-    border-color: #3b82f6;
-    color: #4f9cff;
+    border-color: var(--accent-primary);
+    color: var(--accent-primary);
 }
 
 .pm-btn:disabled {
@@ -120,10 +120,10 @@
 .pm-error {
     margin: 0 32px 12px;
     padding: 10px 14px;
-    background: rgba(239, 68, 68, 0.1);
-    border: 1px solid rgba(239, 68, 68, 0.3);
+    background: var(--accent-danger-soft);
+    border: 1px solid color-mix(in srgb, var(--accent-danger) 30%, transparent);
     border-radius: 8px;
-    color: #fca5a5;
+    color: var(--accent-danger-text);
     font-size: 12px;
 }
 
@@ -147,23 +147,23 @@
 }
 
 .pm-table th {
-    background: #11141b;
-    color: #6b7280;
+    background: var(--bg-surface);
+    color: var(--text-muted);
     font-weight: 700;
     text-transform: uppercase;
-    font-size: 10px;
+    font-size: var(--text-xs);
     letter-spacing: 0.08em;
     padding: 10px 12px;
     text-align: left;
     cursor: pointer;
     user-select: none;
-    border-bottom: 1px solid #1f2532;
+    border-bottom: 1px solid var(--border);
     white-space: nowrap;
     transition: color 0.15s;
 }
 
 .pm-table th:hover {
-    color: #e5e7eb;
+    color: var(--text-main);
 }
 
 .pm-th-pid {
@@ -191,21 +191,21 @@
 
 .pm-table td {
     padding: 8px 12px;
-    border-bottom: 1px solid #141824;
-    color: #d1d5db;
+    border-bottom: 1px solid var(--border);
+    color: var(--text-main);
     vertical-align: middle;
 }
 
 .pm-table tr:hover td {
-    background: #141824;
+    background: var(--bg-surface);
 }
 
 .pm-table tr.high-cpu td {
-    background: rgba(239, 68, 68, 0.05);
+    background: color-mix(in srgb, var(--accent-danger) 5%, transparent);
 }
 
 .mono {
-    font-family: 'JetBrains Mono', monospace;
+    font-family: var(--font-mono);
     font-size: 11px;
 }
 
@@ -216,25 +216,25 @@
     border-radius: 6px;
     font-size: 11px;
     font-weight: 600;
-    font-family: 'JetBrains Mono', monospace;
+    font-family: var(--font-mono);
 }
 
 .cpu-badge.ok,
 .mem-badge.ok {
-    background: rgba(16, 185, 129, 0.1);
-    color: #34d399;
+    background: var(--accent-success-soft);
+    color: var(--accent-success);
 }
 
 .cpu-badge.warn,
 .mem-badge.warn {
-    background: rgba(245, 158, 11, 0.1);
-    color: #fbbf24;
+    background: var(--accent-warning-soft);
+    color: var(--accent-warning);
 }
 
 .cpu-badge.critical,
 .mem-badge.critical {
-    background: rgba(239, 68, 68, 0.15);
-    color: #f87171;
+    background: var(--accent-danger-soft);
+    color: var(--accent-danger);
 }
 
 .cmd-cell {
@@ -242,15 +242,15 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-family: 'JetBrains Mono', monospace;
+    font-family: var(--font-mono);
     font-size: 11px;
-    color: #9ca3af;
+    color: var(--text-secondary);
 }
 
 .pm-kill-btn {
     background: transparent;
     border: 1px solid transparent;
-    color: #6b7280;
+    color: var(--text-muted);
     cursor: pointer;
     padding: 4px 8px;
     border-radius: 6px;
@@ -262,15 +262,15 @@
 }
 
 .pm-kill-btn:hover {
-    background: rgba(239, 68, 68, 0.15);
-    border-color: rgba(239, 68, 68, 0.3);
-    color: #f87171;
+    background: var(--accent-danger-soft);
+    border-color: color-mix(in srgb, var(--accent-danger) 30%, transparent);
+    color: var(--accent-danger);
 }
 
 .pm-empty {
     text-align: center;
     padding: 48px;
-    color: #4b5563;
+    color: var(--text-muted);
     font-size: 14px;
 }
 

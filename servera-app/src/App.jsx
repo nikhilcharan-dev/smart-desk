@@ -63,7 +63,7 @@ import StartupAnimation from "./components/StartupAnimation/StartupAnimation";
 // Shown while a view's code chunk loads on first visit.
 function ViewFallback() {
     return (
-        <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "#6b7280" }}>
+        <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-muted)" }}>
             <RefreshCw size={18} style={{ animation: "spin 1s linear infinite" }} />
         </div>
     );
@@ -96,6 +96,7 @@ const AUTO_RECONNECT_RESET_MS = 60_000;
 /* ─────────────────────────────────────
    TERMINAL THEMES
 ───────────────────────────────────── */
+// colors:off (xterm themes)
 const TERMINAL_THEMES = [
     {
         id: "hacker",
@@ -168,6 +169,7 @@ const TERMINAL_THEMES = [
             brightBlue: "#61afef", brightMagenta: "#c678dd", brightCyan: "#56b6c2", brightWhite: "#ffffff" },
     },
 ];
+// colors:on
 
 export default function App() {
     const [showStartup, setShowStartup] = useState(true);
@@ -1176,16 +1178,16 @@ export default function App() {
                                 </div>
                             )}
                             <button
+                                className={`drawer-btn ${termThemePickerOpen ? "is-open" : ""}`}
                                 title="Terminal Theme"
                                 onClick={(e) => { e.stopPropagation(); setTermThemePickerOpen(p => !p); }}
-                                style={{ background: termThemePickerOpen ? '#1c2230' : 'none', border: 'none', color: termThemePickerOpen ? '#c9d1d9' : '#9ca3af', cursor: 'pointer', padding: '2px 4px', display: 'flex', alignItems: 'center', borderRadius: 4 }}
                             >
                                 <Palette size={12} />
                             </button>
 
                             <button
+                                className="drawer-btn"
                                 title={isReconnecting ? "Reconnecting..." : "Reconnect SSH"}
-                                style={{ background: 'none', border: 'none', color: '#9ca3af', cursor: 'pointer', padding: '2px 4px', display: 'flex', alignItems: 'center' }}
                                 onClick={(e) => { e.stopPropagation(); reconnect(); }}
                                 disabled={isReconnecting}
                             >
@@ -1193,79 +1195,36 @@ export default function App() {
                             </button>
 
                             <button
+                                className="drawer-btn drawer-btn--tinted"
                                 title={`Secrets Vault (${VAULT_SHORTCUT}) — copy a credential and paste it into this terminal`}
-                                style={{
-                                    background: 'rgba(79, 124, 255, 0.15)',
-                                    border: '1px solid rgba(79, 124, 255, 0.3)',
-                                    borderRadius: '4px',
-                                    color: '#c9d1d9',
-                                    cursor: 'pointer',
-                                    padding: '2px 6px',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: '4px',
-                                    fontSize: '11px',
-                                }}
                                 onClick={(e) => { e.stopPropagation(); openQuickVault(activeTermPaneIdRef.current || MAIN_SESSION_ID); }}
                             >
-                                <KeyRound size={12} style={{ color: '#4f7cff' }} />
+                                <KeyRound size={12} />
                                 <span>Vault</span>
                             </button>
 
                             <button
+                                className="drawer-btn drawer-btn--tinted"
                                 title="Split Terminal (Alt+T) — Open parallel terminal to same VM"
-                                style={{
-                                    background: 'rgba(56, 139, 253, 0.15)',
-                                    border: '1px solid rgba(56, 139, 253, 0.3)',
-                                    borderRadius: '4px',
-                                    color: '#c9d1d9',
-                                    cursor: 'pointer',
-                                    padding: '2px 7px',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: '4px',
-                                    fontSize: '11px',
-                                    fontWeight: 500,
-                                }}
                                 onClick={(e) => { e.stopPropagation(); openSplitTerminal(); }}
                             >
-                                <Plus size={12} style={{ color: '#58a6ff' }} />
+                                <Plus size={12} />
                                 <span>Split</span>
                             </button>
 
                             <button
+                                className={`drawer-btn drawer-btn--tinted ${isTermHistoryOpen ? "is-open" : ""}`}
                                 title="Command History — Previous sessions, host & other users' command history"
-                                style={{
-                                    background: isTermHistoryOpen ? 'rgba(56, 189, 248, 0.25)' : 'rgba(56, 189, 248, 0.15)',
-                                    border: `1px solid ${isTermHistoryOpen ? 'rgba(56, 189, 248, 0.5)' : 'rgba(56, 189, 248, 0.3)'}`,
-                                    borderRadius: '4px',
-                                    color: '#c9d1d9',
-                                    cursor: 'pointer',
-                                    padding: '2px 7px',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: '4px',
-                                    fontSize: '11px',
-                                    fontWeight: 500,
-                                }}
                                 onClick={(e) => { e.stopPropagation(); setIsTermHistoryOpen(p => !p); }}
                             >
-                                <Clock size={12} style={{ color: '#38bdf8' }} />
+                                <Clock size={12} />
                                 <span>History</span>
                             </button>
 
                             {terminalPanes.length > 1 && (
                                 <button
+                                    className="drawer-btn"
                                     title={`Switch layout to ${termSplitLayout === 'columns' ? 'Rows' : 'Columns'}`}
-                                    style={{
-                                        background: 'none',
-                                        border: 'none',
-                                        color: '#9ca3af',
-                                        cursor: 'pointer',
-                                        padding: '2px 4px',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                    }}
                                     onClick={(e) => {
                                         e.stopPropagation();
                                         setTermSplitLayout(l => l === 'columns' ? 'rows' : 'columns');
@@ -1277,22 +1236,9 @@ export default function App() {
 
                             {terminalOnlyMode && (
                                 <button
+                                    className="drawer-btn drawer-btn--pilot"
                                     title="Open OpsPilot AI"
                                     onClick={(e) => { e.stopPropagation(); setShowOpsPilot(true); }}
-                                    style={{
-                                        background: 'linear-gradient(135deg, #1f6feb, #388bfd)',
-                                        border: 'none',
-                                        borderRadius: '6px',
-                                        color: 'white',
-                                        cursor: 'pointer',
-                                        padding: '3px 10px',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: '5px',
-                                        fontSize: '11px',
-                                        fontWeight: 700,
-                                        letterSpacing: '0.02em',
-                                    }}
                                 >
                                     <Sparkles size={11} />
                                     OpsPilot

@@ -14,7 +14,7 @@ function GaugeRing({ value, color, size = 100, strokeWidth = 6 }) {
     const offset = circ - (Math.min(value, 100) / 100) * circ;
     return (
         <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ transform: "rotate(-90deg)" }}>
-            <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#1a1f2e" strokeWidth={strokeWidth} />
+            <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--border)" strokeWidth={strokeWidth} />
             <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={strokeWidth}
                 strokeLinecap="round" strokeDasharray={circ} strokeDashoffset={offset}
                 style={{ transition: "stroke-dashoffset 0.8s cubic-bezier(0.4,0,0.2,1)" }} />
@@ -186,7 +186,7 @@ export default function Dashboard({ user, ip, profileName, active = true }) {
     // runs at a third of the rate, only to feed the top bar.
     usePolling(fetchStats, active ? 5000 : 15000);
 
-    const getColor = (v) => v > 80 ? "#ef4444" : v > 60 ? "#f59e0b" : "#4f8fff";
+    const getColor = (v) => v > 80 ? "var(--accent-danger)" : v > 60 ? "var(--accent-warning)" : "var(--accent-primary)";
     const temp = liveStats.temp && liveStats.temp !== "N/A" ? liveStats.temp : probedTemp;
     const primaryDisk = stats.disks[0] || { mount: "/", pct: 0, usedGB: "0", totalGB: "0" };
 
@@ -243,7 +243,7 @@ export default function Dashboard({ user, ip, profileName, active = true }) {
                 {/* Primary Disk */}
                 <div className="db-gauge-card db-anim db-anim-4">
                     <div className="db-gauge-ring">
-                        <GaugeRing value={primaryDisk.pct} color={primaryDisk.pct > 80 ? "#ef4444" : "#f59e0b"} />
+                        <GaugeRing value={primaryDisk.pct} color={primaryDisk.pct > 80 ? "var(--accent-danger)" : "var(--accent-warning)"} />
                         <div className="db-gauge-val">{primaryDisk.pct}%<small>{primaryDisk.mount}</small></div>
                     </div>
                     <div className="db-gauge-label">Storage</div>
@@ -271,26 +271,26 @@ export default function Dashboard({ user, ip, profileName, active = true }) {
                     <div className="db-card db-anim db-anim-6">
                         <div className="db-card-header">
                             <div className="db-card-title">
-                                <span className="db-card-icon" style={{ background: 'rgba(79,143,255,0.1)', color: '#4f8fff' }}><Activity size={14} /></span>
+                                <span className="db-card-icon" style={{ background: 'var(--accent-primary-soft)', color: 'var(--accent-primary)' }}><Activity size={14} /></span>
                                 CPU Utilization
                             </div>
-                            <span className="db-card-badge" style={{ background: 'rgba(79,143,255,0.08)', color: '#4f8fff' }}>Live</span>
+                            <span className="db-card-badge" style={{ background: 'var(--accent-primary-soft)', color: 'var(--accent-primary)' }}>Live</span>
                         </div>
                         <div className="db-chart-wrap">
-                            {initialLoad ? <div className="skeleton" style={{ width: '100%', height: '100%', borderRadius: 8 }} /> : <AreaChart data={history} dataKey="cpu" name="CPU %" color="#4f8fff" />}
+                            {initialLoad ? <div className="skeleton" style={{ width: '100%', height: '100%', borderRadius: 8 }} /> : <AreaChart data={history} dataKey="cpu" name="CPU %" color="var(--accent-primary)" />}
                         </div>
                     </div>
 
                     <div className="db-card db-anim db-anim-7">
                         <div className="db-card-header">
                             <div className="db-card-title">
-                                <span className="db-card-icon" style={{ background: 'rgba(34,197,94,0.1)', color: '#22c55e' }}><Server size={14} /></span>
+                                <span className="db-card-icon" style={{ background: 'var(--accent-success-soft)', color: 'var(--accent-success)' }}><Server size={14} /></span>
                                 Memory Usage
                             </div>
-                            <span className="db-card-badge" style={{ background: 'rgba(34,197,94,0.08)', color: '#22c55e' }}>{liveStats.memUsedStr} / {liveStats.memTotalStr}</span>
+                            <span className="db-card-badge" style={{ background: 'var(--accent-success-soft)', color: 'var(--accent-success)' }}>{liveStats.memUsedStr} / {liveStats.memTotalStr}</span>
                         </div>
                         <div className="db-chart-wrap">
-                            {initialLoad ? <div className="skeleton" style={{ width: '100%', height: '100%', borderRadius: 8 }} /> : <AreaChart data={history} dataKey="ram" name="RAM %" color="#22c55e" />}
+                            {initialLoad ? <div className="skeleton" style={{ width: '100%', height: '100%', borderRadius: 8 }} /> : <AreaChart data={history} dataKey="ram" name="RAM %" color="var(--accent-success)" />}
                         </div>
                     </div>
                 </div>
@@ -302,7 +302,7 @@ export default function Dashboard({ user, ip, profileName, active = true }) {
                     <div className="db-card db-anim db-anim-6">
                         <div className="db-card-header">
                             <div className="db-card-title">
-                                <span className="db-card-icon" style={{ background: 'rgba(239,68,68,0.1)', color: '#ef4444' }}><Zap size={14} /></span>
+                                <span className="db-card-icon" style={{ background: 'var(--accent-danger-soft)', color: 'var(--accent-danger)' }}><Zap size={14} /></span>
                                 Top Processes
                             </div>
                         </div>
@@ -317,13 +317,13 @@ export default function Dashboard({ user, ip, profileName, active = true }) {
                                 </thead>
                                 <tbody>
                                     {topProcs.length === 0 ? (
-                                        <tr><td colSpan={4} style={{ textAlign: 'center', color: '#505872', padding: 20 }}>No metrics</td></tr>
+                                        <tr><td colSpan={4} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 20 }}>No metrics</td></tr>
                                     ) : topProcs.slice(0, 6).map(p => (
                                         <tr key={p.id}>
                                             <td className="db-proc-name" title={p.name}>{p.name}</td>
                                             <td className="db-proc-pid">{p.pid}</td>
                                             <td><ProcBar value={p.cpu} color={getColor(p.cpu)} /></td>
-                                            <td><ProcBar value={p.mem} color="#22c55e" /></td>
+                                            <td><ProcBar value={p.mem} color="var(--accent-success)" /></td>
                                         </tr>
                                     ))}
                                 </tbody>
@@ -336,7 +336,7 @@ export default function Dashboard({ user, ip, profileName, active = true }) {
                         <div className="db-card db-anim db-anim-7">
                             <div className="db-card-header">
                                 <div className="db-card-title">
-                                    <span className="db-card-icon" style={{ background: 'rgba(245,158,11,0.1)', color: '#f59e0b' }}><Database size={14} /></span>
+                                    <span className="db-card-icon" style={{ background: 'var(--accent-warning-soft)', color: 'var(--accent-warning)' }}><Database size={14} /></span>
                                     Storage
                                 </div>
                             </div>
@@ -347,9 +347,9 @@ export default function Dashboard({ user, ip, profileName, active = true }) {
                                         <div className="db-disk-info">
                                             <div className="db-disk-label">{d.mount}</div>
                                             <div className="db-disk-usage">{d.usedGB} / {d.totalGB} GB</div>
-                                            <div className="db-disk-bar"><div className="db-disk-bar-fill" style={{ width: `${d.pct}%`, background: d.pct > 80 ? '#ef4444' : d.pct > 60 ? '#f59e0b' : '#4f8fff' }} /></div>
+                                            <div className="db-disk-bar"><div className="db-disk-bar-fill" style={{ width: `${d.pct}%`, background: d.pct > 80 ? 'var(--accent-danger)' : d.pct > 60 ? 'var(--accent-warning)' : 'var(--accent-primary)' }} /></div>
                                         </div>
-                                        <div className="db-disk-pct" style={{ color: d.pct > 80 ? '#ef4444' : d.pct > 60 ? '#f59e0b' : '#4f8fff' }}>{d.pct}%</div>
+                                        <div className="db-disk-pct" style={{ color: d.pct > 80 ? 'var(--accent-danger)' : d.pct > 60 ? 'var(--accent-warning)' : 'var(--accent-primary)' }}>{d.pct}%</div>
                                     </div>
                                 ))}
                             </div>
@@ -361,27 +361,27 @@ export default function Dashboard({ user, ip, profileName, active = true }) {
             {/* ═══ BOTTOM ROW ═══ */}
             <div className="db-bottom-row db-anim db-anim-8">
                 <div className="db-qi-card">
-                    <div className="db-qi-icon" style={{ background: 'rgba(245,158,11,0.08)', color: '#f59e0b' }}><Thermometer size={18} /></div>
+                    <div className="db-qi-icon" style={{ background: 'var(--accent-warning-soft)', color: 'var(--accent-warning)' }}><Thermometer size={18} /></div>
                     <div className="db-qi-info">
                         <span className="db-qi-label">Temperature</span>
                         {temp ? (
-                            <span className="db-qi-value" style={{ color: '#f59e0b' }}>{temp}</span>
+                            <span className="db-qi-value" style={{ color: 'var(--accent-warning)' }}>{temp}</span>
                         ) : (
                             <span className="db-qi-value db-qi-na">{isVirt ? "Virtualized" : "N/A"}</span>
                         )}
                     </div>
                 </div>
                 <div className="db-qi-card">
-                    <div className="db-qi-icon" style={{ background: 'rgba(34,211,238,0.08)', color: '#22d3ee' }}><Globe size={18} /></div>
-                    <div className="db-qi-info"><span className="db-qi-label">OS</span><span className="db-qi-value" style={{ color: '#22d3ee' }}>{stats.os}</span></div>
+                    <div className="db-qi-icon" style={{ background: 'rgba(34,211,238,0.08)', color: 'var(--accent-primary)' }}><Globe size={18} /></div>
+                    <div className="db-qi-info"><span className="db-qi-label">OS</span><span className="db-qi-value" style={{ color: 'var(--accent-primary)' }}>{stats.os}</span></div>
                 </div>
                 <div className="db-qi-card">
-                    <div className="db-qi-icon" style={{ background: 'rgba(167,139,250,0.08)', color: '#a78bfa' }}><Cpu size={18} /></div>
-                    <div className="db-qi-info"><span className="db-qi-label">Kernel</span><span className="db-qi-value" style={{ color: '#a78bfa' }}>{stats.kernel || stats.os || "N/A"}</span></div>
+                    <div className="db-qi-icon" style={{ background: 'var(--accent-violet-soft)', color: 'var(--accent-violet)' }}><Cpu size={18} /></div>
+                    <div className="db-qi-info"><span className="db-qi-label">Kernel</span><span className="db-qi-value" style={{ color: 'var(--accent-violet)' }}>{stats.kernel || stats.os || "N/A"}</span></div>
                 </div>
                 <div className="db-qi-card">
-                    <div className="db-qi-icon" style={{ background: 'rgba(79,143,255,0.08)', color: '#4f8fff' }}><Server size={18} /></div>
-                    <div className="db-qi-info"><span className="db-qi-label">Architecture</span><span className="db-qi-value" style={{ color: '#4f8fff' }}>{stats.arch || "N/A"}</span></div>
+                    <div className="db-qi-icon" style={{ background: 'var(--accent-primary-soft)', color: 'var(--accent-primary)' }}><Server size={18} /></div>
+                    <div className="db-qi-info"><span className="db-qi-label">Architecture</span><span className="db-qi-value" style={{ color: 'var(--accent-primary)' }}>{stats.arch || "N/A"}</span></div>
                 </div>
             </div>
         </div>

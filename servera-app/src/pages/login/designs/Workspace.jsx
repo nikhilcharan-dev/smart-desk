@@ -8,6 +8,7 @@ import {
 } from "./shared";
 import { searchProfiles, formatAgo, routeOf, visibleTags, tunnelLabel, tunnelDetail } from "./helpers";
 import "./workspace.css";
+import { clickable } from "../../../utils/a11y";
 
 /* Design 2 — Workspace
    A proper app shell, the way Termius / Tailscale's admin console / Vercel
@@ -103,7 +104,7 @@ export default function Workspace({ ctx }) {
         const tags = visibleTags(p).slice(0, 2);
         const ago = lastUsed(p);
         return (
-            <div key={p.id} className="ws-card" style={{ "--pc": p.color || "#3b82f6", "--i": i }} onClick={() => ctx.connect(p)}>
+            <div key={p.id} className="ws-card" style={{ "--pc": p.color || "#3b82f6", "--i": i }} {...clickable(() => ctx.connect(p))}>
                 <div className="ws-card-top">
                     <div className="ws-avatar"><OsIcon os={p.remote_os} name={p.name} size={20} /></div>
                     <div className="ws-card-actions">
@@ -134,7 +135,7 @@ export default function Workspace({ ctx }) {
         const route = routeOf(p, gateways);
         const ago = lastUsed(p);
         return (
-            <div key={p.id} className="ws-trow" style={{ "--pc": p.color || "#3b82f6", "--i": i }} onClick={() => ctx.connect(p)}>
+            <div key={p.id} className="ws-trow" style={{ "--pc": p.color || "#3b82f6", "--i": i }} {...clickable(() => ctx.connect(p))}>
                 <div className="ws-tcell ws-tcell--name">
                     <div className="ws-avatar ws-avatar--sm"><OsIcon os={p.remote_os} name={p.name} size={14} /></div>
                     <span title={p.name}>{p.name}</span>

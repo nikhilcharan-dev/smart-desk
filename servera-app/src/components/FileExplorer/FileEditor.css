@@ -19,7 +19,7 @@
     height: 100%;
     max-width: 1200px;
     max-height: 90vh;
-    background: #1e1e1e;
+    background: var(--bg-surface);
     border-radius: 12px;
     border: 1px solid rgba(255, 255, 255, 0.1);
     box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
@@ -31,7 +31,7 @@
 
 .file-editor-header {
     height: 60px;
-    background: #252526;
+    background: var(--bg-surface);
     padding: 0 1.5rem;
     display: flex;
     align-items: center;
@@ -48,11 +48,11 @@
 
 .file-name {
     font-weight: 600;
-    color: #e0e0e0;
+    color: var(--text-main);
 }
 
 .file-path {
-    color: #858585;
+    color: var(--text-secondary);
     font-size: 0.8rem;
     white-space: nowrap;
     overflow: hidden;
@@ -67,7 +67,7 @@
 }
 
 .save-btn {
-    background: #007acc;
+    background: var(--accent-primary);
     color: white;
     border: none;
     padding: 0.5rem 1rem;
@@ -81,7 +81,7 @@
 }
 
 .save-btn:hover:not(:disabled) {
-    background: #0062a3;
+    background: var(--accent-primary-strong);
 }
 
 .save-btn:disabled {
@@ -92,7 +92,7 @@
 .close-btn {
     background: transparent;
     border: none;
-    color: #858585;
+    color: var(--text-secondary);
     cursor: pointer;
     padding: 0.25rem;
     border-radius: 4px;
@@ -101,14 +101,14 @@
 
 .close-btn:hover {
     background: rgba(255, 0, 0, 0.2);
-    color: #ff4d4f;
+    color: var(--accent-danger);
 }
 
 .close-btn:disabled {
     opacity: 0.4;
     cursor: not-allowed;
     background: transparent;
-    color: #858585;
+    color: var(--text-secondary);
 }
 
 .editor-notice {
@@ -122,12 +122,12 @@
 
 .editor-notice-warn {
     background: rgba(204, 167, 0, 0.12);
-    color: #e2c08d;
+    color: var(--accent-warning);
 }
 
 .editor-notice-error {
     background: rgba(255, 77, 79, 0.12);
-    color: #ff8a8c;
+    color: var(--accent-danger-text);
 }
 
 .editor-notice-text {
@@ -137,8 +137,8 @@
 }
 
 .editor-notice-btn {
-    background: #3a3d41;
-    color: #e0e0e0;
+    background: var(--border-strong);
+    color: var(--text-main);
     border: none;
     padding: 0.3rem 0.8rem;
     border-radius: 5px;
@@ -148,12 +148,12 @@
 }
 
 .editor-notice-btn:hover {
-    background: #45494e;
+    background: var(--border-strong);
 }
 
 .editor-notice-btn-danger {
     background: rgba(255, 77, 79, 0.2);
-    color: #ff8a8c;
+    color: var(--accent-danger-text);
 }
 
 .editor-notice-btn-danger:hover {
@@ -188,13 +188,13 @@
     align-items: center;
     justify-content: center;
     gap: 0.75rem;
-    color: #e0e0e0;
-    background: #1e1e1e;
+    color: var(--text-main);
+    background: var(--bg-surface);
     z-index: 2;
 }
 
 .editor-progress-icon {
-    color: #007acc;
+    color: var(--accent-primary);
     opacity: 0.85;
     margin-bottom: 0.25rem;
 }
@@ -202,7 +202,7 @@
 .editor-progress-filename {
     font-size: 0.95rem;
     font-weight: 600;
-    color: #d4d4d4;
+    color: var(--text-main);
     max-width: 380px;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -219,7 +219,7 @@
 
 .editor-progress-bar-fill {
     height: 100%;
-    background: linear-gradient(90deg, #007acc, #00b4ff);
+    background: linear-gradient(90deg, var(--accent-primary), var(--accent-primary));
     border-radius: 99px;
     transition: width 0.08s linear;
     box-shadow: 0 0 8px rgba(0, 180, 255, 0.5);
@@ -233,7 +233,7 @@
 }
 
 .editor-progress-pct {
-    color: #007acc;
+    color: var(--accent-primary);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     min-width: 2.8ch;
@@ -241,7 +241,7 @@
 }
 
 .editor-progress-label {
-    color: #858585;
+    color: var(--text-secondary);
 }
 
 .editor-loading,
@@ -254,7 +254,7 @@
     flex-direction: column;
     align-items: center;
     gap: 1rem;
-    color: #e0e0e0;
+    color: var(--text-main);
 }
 
 .editor-error {
@@ -263,12 +263,12 @@
 }
 
 .editor-error p {
-    color: #ff4d4f;
+    color: var(--accent-danger);
     font-size: 0.9rem;
 }
 
 .editor-error button {
-    background: #4a4a4a;
+    background: var(--border-strong);
     color: white;
     border: none;
     padding: 0.5rem 1.5rem;

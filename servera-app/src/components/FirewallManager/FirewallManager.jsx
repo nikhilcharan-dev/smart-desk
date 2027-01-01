@@ -150,19 +150,19 @@ export default function FirewallManager() {
 
             {missingFirewall ? (
                 <div className="um-status-card" data-status="error">
-                    <div className="um-status-icon" style={{ color: '#ef4444' }}>
+                    <div className="um-status-icon" style={{ color: 'var(--accent-danger)' }}>
                         <ShieldAlert size={28} />
                     </div>
                     <div className="um-status-text" style={{ flex: 1 }}>
-                        <h3 style={{ color: '#ef4444' }}>No Firewall Installed</h3>
+                        <h3 style={{ color: 'var(--accent-danger)' }}>No Firewall Installed</h3>
                         <p>{installPkg ? `Neither ufw nor firewalld was found on the remote host. ${BACKEND_LABEL[installPkg]} is the usual choice for this distribution.` : "No supported firewall (ufw or firewalld) was found, and no supported package manager to install one with."}</p>
-                        {error && <p style={{ color: '#ef4444' }}>{error}</p>}
+                        {error && <p style={{ color: 'var(--accent-danger)' }}>{error}</p>}
 
                         {installPkg && (
                         <button
                             style={{
                                 marginTop: '16px',
-                                background: '#3b82f6',
+                                background: 'var(--accent-primary)',
                                 color: 'white',
                                 border: 'none',
                                 padding: '8px 16px',
@@ -210,7 +210,7 @@ export default function FirewallManager() {
                     </div>
 
                     {isAdding && (
-                        <div className="um-card" style={{ borderLeft: '3px solid #3b82f6', marginBottom: '20px' }}>
+                        <div className="um-card" style={{ borderLeft: '3px solid var(--accent-primary)', marginBottom: '20px' }}>
                             <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-end' }}>
                                 <div className="um-input-group" style={{ flex: 1 }}>
                                     <label>Action</label>
@@ -265,14 +265,14 @@ export default function FirewallManager() {
                                 <tbody>
                                     {rules.map(rule => (
                                         <tr key={rule.id}>
-                                            <td className="um-mono" style={{ color: '#6b7280' }}>{/^\d+$/.test(rule.id) ? `[${rule.id}]` : '-'}</td>
-                                            <td className="um-mono" style={{ color: '#e5e7eb', fontWeight: 600 }}>{rule.target}</td>
+                                            <td className="um-mono" style={{ color: 'var(--text-muted)' }}>{/^\d+$/.test(rule.id) ? `[${rule.id}]` : '-'}</td>
+                                            <td className="um-mono" style={{ color: 'var(--text-main)', fontWeight: 600 }}>{rule.target}</td>
                                             <td>
                                                 <span className={`um-badge ${rule.action.includes('ALLOW') ? 'allow' : 'deny'}`}>
                                                     {rule.action}
                                                 </span>
                                             </td>
-                                            <td style={{ color: '#9ca3af' }}>{rule.from}</td>
+                                            <td style={{ color: 'var(--text-secondary)' }}>{rule.from}</td>
                                             <td style={{ textAlign: 'right' }}>
                                                 <button className="um-icon-btn danger" title="Delete Rule" onClick={() => handleDeleteRule(rule)}>
                                                     <Trash2 size={14} />

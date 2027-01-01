@@ -5,7 +5,7 @@
 .term-split-pane {
     display: flex;
     flex-direction: column;
-    background: #090c13;
+    background: var(--bg-sunken);
     min-width: 180px;
     min-height: 120px;
     position: relative;
@@ -15,12 +15,12 @@
 }
 
 .term-split-pane.active {
-    box-shadow: inset 0 0 0 1px rgba(79, 124, 255, 0.4);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-primary) 40%, transparent);
 }
 
 .term-split-pane-bar {
     height: 26px;
-    background: #0d1017;
+    background: var(--bg-main);
     border-bottom: 1px solid var(--border);
     display: flex;
     align-items: center;
@@ -41,7 +41,7 @@
 }
 
 .term-split-icon {
-    color: #6b7280;
+    color: var(--text-muted);
 }
 
 .term-split-title {
@@ -56,13 +56,13 @@
 }
 
 .term-split-dot.primary {
-    background: #20be38;
-    box-shadow: 0 0 6px rgba(32, 190, 56, 0.6);
+    background: var(--accent-success);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--accent-success) 60%, transparent);
 }
 
 .term-split-dot.sub {
-    background: #4f7cff;
-    box-shadow: 0 0 6px rgba(79, 124, 255, 0.6);
+    background: var(--accent-primary);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--accent-primary) 60%, transparent);
 }
 
 .term-split-pane-actions {
@@ -85,15 +85,15 @@
 }
 
 .term-split-close-btn:hover {
-    background: rgba(239, 68, 68, 0.18);
-    color: #ef4444;
+    background: color-mix(in srgb, var(--accent-danger) 18%, transparent);
+    color: var(--accent-danger);
 }
 
 .term-split-canvas {
     flex: 1;
     min-height: 0;
     overflow: hidden;
-    background: #0b0e14;
+    background: var(--bg-main);
     padding: 4px 0 0 4px;
 }
 

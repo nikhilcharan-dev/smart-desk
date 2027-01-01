@@ -74,7 +74,7 @@ export default function TunnelManager({ ip, user, port, password, privateKey, pr
                     <h2>SSH Tunnels</h2>
                     <p className="tm-subtitle">Port forwards (-L) and SOCKS proxies (-D) through {user}@{ip}</p>
                 </div>
-                <button className="tm-create-btn" onClick={fetchTunnels} style={{ background: '#1f2532', borderColor: 'transparent', color: '#d1d5db' }}>
+                <button className="tm-create-btn" onClick={fetchTunnels} style={{ background: 'var(--border)', borderColor: 'transparent', color: 'var(--text-main)' }}>
                     <RefreshCw size={14} /> Refresh
                 </button>
             </div>
@@ -83,7 +83,7 @@ export default function TunnelManager({ ip, user, port, password, privateKey, pr
                 <div className="tm-error">
                     <AlertCircle size={16} />
                     <span>{error}</span>
-                    <button onClick={() => setError(null)} style={{ marginLeft: 'auto', background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer' }}><X size={14} /></button>
+                    <button onClick={() => setError(null)} style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'var(--accent-danger)', cursor: 'pointer' }}><X size={14} /></button>
                 </div>
             )}
 
@@ -207,7 +207,7 @@ export default function TunnelManager({ ip, user, port, password, privateKey, pr
                     <div className="tm-empty">
                         <ArrowRightLeft size={32} opacity={0.4} />
                         <span>No active tunnels</span>
-                        <span style={{ fontSize: 11, color: '#6b7280' }}>
+                        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                             Major companies use <b>Remote Tunnels (-R)</b> to access private IPs without exposing them to the internet.
                         </span>
                     </div>
@@ -224,15 +224,15 @@ export default function TunnelManager({ ip, user, port, password, privateKey, pr
                                             `SOCKS5 Proxy :${t.local_port}`
                                         ) : t.tunnel_type === "remote" ? (
                                             <>
-                                                <span style={{ color: '#9ca3af' }}>{t.remote_host}:{t.local_port}</span>
-                                                <span style={{ color: '#6b7280', margin: '0 6px' }}><ArrowRight size={12} style={{ verticalAlign: 'middle' }} /></span>
-                                                <span style={{ color: '#f59e0b' }}>Remote:{t.remote_port}</span>
+                                                <span style={{ color: 'var(--text-secondary)' }}>{t.remote_host}:{t.local_port}</span>
+                                                <span style={{ color: 'var(--text-muted)', margin: '0 6px' }}><ArrowRight size={12} style={{ verticalAlign: 'middle' }} /></span>
+                                                <span style={{ color: 'var(--accent-warning)' }}>Remote:{t.remote_port}</span>
                                             </>
                                         ) : (
                                             <>
                                                 <span>localhost:{t.local_port}</span>
-                                                <span style={{ color: '#6b7280', margin: '0 6px' }}><ArrowRight size={12} style={{ verticalAlign: 'middle' }} /></span>
-                                                <span style={{ color: '#9ca3af' }}>{t.remote_host}:{t.remote_port}</span>
+                                                <span style={{ color: 'var(--text-muted)', margin: '0 6px' }}><ArrowRight size={12} style={{ verticalAlign: 'middle' }} /></span>
+                                                <span style={{ color: 'var(--text-secondary)' }}>{t.remote_host}:{t.remote_port}</span>
                                             </>
                                         )}
                                     </div>
@@ -240,7 +240,7 @@ export default function TunnelManager({ ip, user, port, password, privateKey, pr
                                         <span className={`tm-tunnel-badge ${t.tunnel_type}`}>
                                             {t.tunnel_type === "dynamic" ? "-D" : t.tunnel_type === "remote" ? "-R" : "-L"}
                                         </span>
-                                        <span style={{ marginLeft: 8, fontSize: 10, color: '#4b5563' }}>
+                                        <span style={{ marginLeft: 8, fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
                                             {t.tunnel_type === "remote" ? "Reverse Tunnel (Secure Access)" : "Port Forward"}
                                         </span>
                                     </div>
@@ -264,7 +264,7 @@ export default function TunnelManager({ ip, user, port, password, privateKey, pr
             </div>
 
             <div className="tm-info-card">
-                <AlertCircle size={18} style={{ color: '#3b82f6' }} />
+                <AlertCircle size={18} style={{ color: 'var(--accent-primary)' }} />
                 <div className="tm-info-content">
                     <h4>Why use Remote Tunneling?</h4>
                     <p>
