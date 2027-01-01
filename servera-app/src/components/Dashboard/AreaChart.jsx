@@ -7,8 +7,8 @@ import { useEffect, useId, useRef, useState } from "react";
 
 const PAD = { top: 10, right: 10, bottom: 30, left: 35 };
 const Y_TICKS = [0, 25, 50, 75, 100];
-const AXIS = "#505872";
-const GRID = "#1a1f2e";
+const AXIS = "var(--text-muted)";
+const GRID = "var(--border)";
 /* An HH:MM:SS label at 10px, plus the minimum gap to the next one. */
 const X_LABEL_SPACE = 74;
 
@@ -112,7 +112,7 @@ export default function AreaChart({ data, dataKey, name, color }) {
                     {active !== null && (
                         <>
                             <line x1={pts[active].x} x2={pts[active].x} y1={PAD.top} y2={baseY} stroke={AXIS} />
-                            <circle cx={pts[active].x} cy={pts[active].y} r={4} fill={color} stroke="#fff" strokeWidth={2} />
+                            <circle cx={pts[active].x} cy={pts[active].y} r={4} fill={color} stroke="var(--text-bright)" strokeWidth={2} />
                         </>
                     )}
                 </svg>

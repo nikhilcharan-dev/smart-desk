@@ -15,6 +15,7 @@ import Spotlight from "./designs/Spotlight";
 import Workspace from "./designs/Workspace";
 import Constellation from "./designs/Constellation";
 import "./designs/designs.css";
+import { clickable } from "../../utils/a11y";
 
 const WG_STATUS_LABELS = {
     starting: "Starting…",
@@ -803,7 +804,7 @@ export default function ConnectionHub({ isEntering, setConnected, setUser: setGl
                                         key={p.id}
                                         className="profile-tile"
                                         style={isEntering ? { "--item-idx": idx } : undefined}
-                                        onClick={() => handleProfileConnect(p)}
+                                        {...clickable(() => handleProfileConnect(p))}
                                     >
                                         <div className="tile-actions">
                                             <button className="icon-btn" onClick={(e) => openEdit(e, p)} title="Edit">
@@ -826,7 +827,7 @@ export default function ConnectionHub({ isEntering, setConnected, setUser: setGl
                                         key={p.id}
                                         className="profile-item"
                                         style={isEntering ? { "--item-idx": idx } : undefined}
-                                        onClick={() => handleProfileConnect(p)}
+                                        {...clickable(() => handleProfileConnect(p))}
                                     >
                                         <div className="profile-avatar" style={{ "--pc": p.color || "#3b82f6" }} title={p.remote_os || "linux"}>
                                             <OsIcon os={p.remote_os} name={p.name} size={16} />

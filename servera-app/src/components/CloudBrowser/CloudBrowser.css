@@ -3,9 +3,9 @@
     flex-direction: column;
     height: 100%;
     width: 100%;
-    background: #0b0e14;
+    background: var(--bg-main);
     font-family: var(--font-ui);
-    color: #e5e7eb;
+    color: var(--text-main);
 }
 
 .cb-header {
@@ -13,8 +13,8 @@
     align-items: center;
     gap: 16px;
     padding: 12px 20px;
-    border-bottom: 1px solid #1f2532;
-    background: #11141d;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-surface);
     flex-shrink: 0;
 }
 
@@ -24,7 +24,7 @@
     gap: 6px;
     font-size: 13px;
     font-weight: 700;
-    color: #fff;
+    color: var(--text-bright);
     flex-shrink: 0;
 }
 
@@ -34,15 +34,15 @@
     gap: 6px;
     flex: 1;
     min-width: 0;
-    color: #6b7280;
-    background: #0b0e14;
-    border: 1px solid #1f2532;
+    color: var(--text-muted);
+    background: var(--bg-main);
+    border: 1px solid var(--border);
     border-radius: 6px;
     padding: 3px 6px 3px 10px;
 }
 
 .cb-address:focus-within {
-    border-color: #58a6ff;
+    border-color: var(--accent-primary);
 }
 
 .cb-address input {
@@ -51,7 +51,7 @@
     background: transparent;
     border: none;
     outline: none;
-    color: #e5e7eb;
+    color: var(--text-main);
     font-size: 12px;
     font-family: var(--font-ui);
 }
@@ -61,16 +61,16 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: #1f2532;
+    background: var(--border);
     border: none;
     border-radius: 5px;
-    color: #d1d5db;
+    color: var(--text-main);
     padding: 4px 6px;
     cursor: pointer;
 }
 
 .cb-go:hover:not(:disabled) {
-    background: #2a3140;
+    background: var(--border-strong);
 }
 
 .cb-go:disabled {
@@ -80,7 +80,7 @@
 
 .cb-status {
     flex-shrink: 0;
-    color: #58a6ff;
+    color: var(--accent-primary);
     font-style: italic;
     font-size: 11px;
 }
@@ -95,17 +95,17 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    background: #1f2532;
+    background: var(--border);
     border: 1px solid transparent;
     border-radius: 6px;
-    color: #d1d5db;
+    color: var(--text-main);
     font-size: 12px;
     padding: 6px 10px;
     cursor: pointer;
 }
 
 .cb-btn:hover:not(:disabled) {
-    background: #2a3140;
+    background: var(--border-strong);
 }
 
 .cb-btn:disabled {
@@ -118,7 +118,7 @@
     flex: 1 1 0;
     min-height: 0;
     width: 100%;
-    background: #05070b;
+    background: var(--bg-sunken);
 }
 
 .cb-empty {
@@ -130,25 +130,25 @@
     justify-content: center;
     text-align: center;
     padding: 40px;
-    color: #6b7280;
+    color: var(--text-muted);
     font-size: 13px;
     gap: 10px;
 }
 
 .cb-empty-icon {
-    color: #2a3140;
+    color: var(--text-muted);
     margin-bottom: 4px;
 }
 
 .cb-empty-title {
     font-size: 16px;
     font-weight: 700;
-    color: #e5e7eb;
+    color: var(--text-main);
 }
 
 .cb-empty-sub {
     font-size: 13px;
-    color: #9ca3af;
+    color: var(--text-secondary);
     margin-bottom: 8px;
 }
 
@@ -158,15 +158,15 @@
     gap: 8px;
     width: 100%;
     max-width: 460px;
-    background: #0b0e14;
-    border: 1px solid #1f2532;
+    background: var(--bg-main);
+    border: 1px solid var(--border);
     border-radius: 8px;
     padding: 6px 6px 6px 12px;
-    color: #6b7280;
+    color: var(--text-muted);
 }
 
 .cb-empty-search:focus-within {
-    border-color: #58a6ff;
+    border-color: var(--accent-primary);
 }
 
 .cb-empty-search input {
@@ -175,17 +175,17 @@
     background: transparent;
     border: none;
     outline: none;
-    color: #e5e7eb;
+    color: var(--text-main);
     font-size: 14px;
     font-family: var(--font-ui);
 }
 
 .cb-empty-browse {
     flex-shrink: 0;
-    background: #1f6feb;
+    background: var(--accent-primary-strong);
     border: none;
     border-radius: 6px;
-    color: #fff;
+    color: var(--text-bright);
     font-size: 13px;
     font-weight: 600;
     padding: 7px 16px;
@@ -193,7 +193,7 @@
 }
 
 .cb-empty-browse:hover:not(:disabled) {
-    background: #388bfd;
+    background: var(--accent-primary);
 }
 
 .cb-empty-browse:disabled {
@@ -206,14 +206,14 @@
     align-items: center;
     gap: 6px;
     background: transparent;
-    border: 1px solid #1f2532;
+    border: 1px solid var(--border);
     border-radius: 6px;
-    color: #d1d5db;
+    color: var(--text-main);
     font-size: 12px;
     padding: 7px 14px;
     cursor: pointer;
 }
 
 .cb-empty-tunnel:hover {
-    background: #1f2532;
+    background: var(--border);
 }

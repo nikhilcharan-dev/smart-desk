@@ -32,11 +32,11 @@ const STATS_INTERVAL_MS = 5000;
 const isCancelled = (err) => String(err?.message ?? err).includes("SUDO_CANCELLED");
 
 const getStatusColor = (state) => {
-    if (state === "running") return "#10b981";
-    if (state === "exited") return "#6b7280";
-    if (state === "paused") return "#f59e0b";
-    if (state === "dead" || state?.includes?.("error")) return "#ef4444";
-    return "#3b82f6";
+    if (state === "running") return "var(--accent-success)";
+    if (state === "exited") return "var(--text-muted)";
+    if (state === "paused") return "var(--accent-warning)";
+    if (state === "dead" || state?.includes?.("error")) return "var(--accent-danger)";
+    return "var(--accent-primary)";
 };
 
 const level = (pct) => (pct > 85 ? "critical" : pct > 60 ? "warn" : "ok");
@@ -545,14 +545,14 @@ export default function DockerManager({ active = true, onOpenTerminal }) {
 
                     {missingDocker ? (
                         <div className="dm-empty-state">
-                            <Box size={40} opacity={0.6} color="#ef4444" />
+                            <Box size={40} opacity={0.6} color="var(--accent-danger)" />
                             <h3>Docker Not Installed</h3>
-                            <p style={{ maxWidth: "400px", margin: "8px auto", color: "#9ca3af" }}>
+                            <p style={{ maxWidth: "400px", margin: "8px auto", color: "var(--text-secondary)" }}>
                                 Docker is required to manage containers. It seems it is not installed or not in the system PATH on the remote host.
                             </p>
                             <button
                                 className="dm-action-btn"
-                                style={{ marginTop: "16px", background: "#3b82f6", color: "white", border: "none" }}
+                                style={{ marginTop: "16px", background: "var(--accent-primary)", color: "white", border: "none" }}
                                 onClick={handleInstallDocker}
                                 disabled={installing}
                             >
@@ -562,7 +562,7 @@ export default function DockerManager({ active = true, onOpenTerminal }) {
                                     <><Download size={16} /> 1-Click Install Docker</>
                                 )}
                             </button>
-                            {error && <div style={{ marginTop: "16px", color: "#ef4444", fontSize: "12px" }}>{error}</div>}
+                            {error && <div style={{ marginTop: "16px", color: "var(--accent-danger)", fontSize: "12px" }}>{error}</div>}
                         </div>
                     ) : activeTab === "compose" ? (
                         /* ─── Compose Tab ───────────────────────────────────────────── */
@@ -579,7 +579,7 @@ export default function DockerManager({ active = true, onOpenTerminal }) {
                             )}
                             <div className="dm-grid">
                                 {stacks.map((s) => {
-                                    const color = !s.deployed ? "#6b7280" : s.running > 0 ? "#10b981" : "#f59e0b";
+                                    const color = !s.deployed ? "var(--text-muted)" : s.running > 0 ? "var(--accent-success)" : "var(--accent-warning)";
                                     const badge = !s.deployed ? "NOT DEPLOYED" : s.running > 0 ? `RUNNING ${s.running}` : "STOPPED";
                                     return (
                                         <div key={`${s.name}:${s.config_files[0] || ""}`} className="dm-list-item">
@@ -589,7 +589,7 @@ export default function DockerManager({ active = true, onOpenTerminal }) {
                                             <div className="dm-list-content">
                                                 <div className="dm-list-title">
                                                     {s.name}
-                                                    <span className="dm-badge" style={{ backgroundColor: `${color}20`, color }}>{badge}</span>
+                                                    <span className="dm-badge" style={{ backgroundColor: `color-mix(in srgb, ${color} 13%, transparent)`, color }}>{badge}</span>
                                                 </div>
                                                 {s.status && <div className="dm-list-subtext">{s.status}</div>}
                                                 {s.config_files.map((f) => (
@@ -597,7 +597,7 @@ export default function DockerManager({ active = true, onOpenTerminal }) {
                                                 ))}
                                             </div>
                                             <div className="dm-list-actions dm-row-actions">
-                                                <button className="dm-icon-btn" style={{ color: "#10b981" }} title="Up (detached)"
+                                                <button className="dm-icon-btn" style={{ color: "var(--accent-success)" }} title="Up (detached)"
                                                     disabled={!!composeAction} onClick={() => composeExec(s, "up")}>
                                                     {stackBusy(s, "up") ? <RefreshCw size={16} className="animate-spin" /> : <ArrowUp size={16} />}
                                                 </button>
@@ -653,7 +653,7 @@ export default function DockerManager({ active = true, onOpenTerminal }) {
                                                 <div className="dm-list-content">
                                                     <div className="dm-list-title">
                                                         {c.names}
-                                                        <span className="dm-badge" style={{ backgroundColor: `${getStatusColor(c.state)}20`, color: getStatusColor(c.state) }}>
+                                                        <span className="dm-badge" style={{ backgroundColor: `color-mix(in srgb, ${getStatusColor(c.state)} 13%, transparent)`, color: getStatusColor(c.state) }}>
                                                             {c.state.toUpperCase()}
                                                         </span>
                                                     </div>
@@ -689,7 +689,7 @@ export default function DockerManager({ active = true, onOpenTerminal }) {
 
                                                     {c.state === "running" ? (
                                                         <>
-                                                            <button className="dm-icon-btn" title="Open a shell in this container" style={{ color: "#60a5fa" }}
+                                                            <button className="dm-icon-btn" title="Open a shell in this container" style={{ color: "var(--accent-primary)" }}
                                                                 onClick={() => openShell(c)}>
                                                                 <Terminal size={16} />
                                                             </button>
@@ -704,7 +704,7 @@ export default function DockerManager({ active = true, onOpenTerminal }) {
                                                         </>
                                                     ) : (
                                                         <>
-                                                            <button className="dm-icon-btn" style={{ color: "#10b981" }} title="Start Container"
+                                                            <button className="dm-icon-btn" style={{ color: "var(--accent-success)" }} title="Start Container"
                                                                 disabled={pendingAction === c.id} onClick={() => performAction(c, "start")}>
                                                                 <Play size={16} />
                                                             </button>

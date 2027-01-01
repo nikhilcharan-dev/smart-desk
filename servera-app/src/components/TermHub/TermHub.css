@@ -3,22 +3,22 @@
    ============================================= */
 
 .termhub {
-    --th-bg-primary: #0a0e17;
-    --th-bg-secondary: #111827;
-    --th-bg-surface: #1a2233;
-    --th-bg-elevated: #1f2b3d;
-    --th-border: rgba(56, 78, 112, 0.35);
-    --th-border-hover: rgba(99, 130, 180, 0.5);
-    --th-text-primary: #e8edf5;
-    --th-text-secondary: #8b98b0;
-    --th-text-muted: #5a6780;
-    --th-accent: #3b82f6;
-    --th-accent-glow: rgba(59, 130, 246, 0.15);
-    --th-success: #10b981;
-    --th-success-glow: rgba(16, 185, 129, 0.12);
-    --th-danger: #ef4444;
-    --th-danger-glow: rgba(239, 68, 68, 0.12);
-    --th-warning: #f59e0b;
+    --th-bg-primary: var(--bg-main);
+    --th-bg-secondary: var(--bg-surface);
+    --th-bg-surface: var(--bg-elevated);
+    --th-bg-elevated: var(--bg-elevated);
+    --th-border: var(--border);
+    --th-border-hover: var(--border-strong);
+    --th-text-primary: var(--text-main);
+    --th-text-secondary: var(--text-secondary);
+    --th-text-muted: var(--text-muted);
+    --th-accent: var(--accent-primary);
+    --th-accent-glow: var(--accent-primary-soft);
+    --th-success: var(--accent-success);
+    --th-success-glow: var(--accent-success-soft);
+    --th-danger: var(--accent-danger);
+    --th-danger-glow: var(--accent-danger-soft);
+    --th-warning: var(--accent-warning);
     --th-radius-sm: 6px;
     --th-radius-md: 10px;
     --th-radius-lg: 14px;
@@ -32,26 +32,6 @@
     color: var(--th-text-primary);
     font-family: var(--font-ui);
     overflow: hidden;
-}
-
-/* Light mode */
-@media (prefers-color-scheme: light) {
-    .termhub {
-        --th-bg-primary: #f5f7fa;
-        --th-bg-secondary: #ffffff;
-        --th-bg-surface: #f0f2f5;
-        --th-bg-elevated: #e8edf2;
-        --th-border: rgba(0, 0, 0, 0.08);
-        --th-border-hover: rgba(0, 0, 0, 0.15);
-        --th-text-primary: #111827;
-        --th-text-secondary: #6b7280;
-        --th-text-muted: #9ca3af;
-        --th-accent: #2563eb;
-        --th-accent-glow: rgba(37, 99, 235, 0.08);
-        --th-success-glow: rgba(16, 185, 129, 0.08);
-        --th-danger-glow: rgba(239, 68, 68, 0.08);
-        --th-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
-    }
 }
 
 /* =============================================
@@ -197,14 +177,14 @@
 
 .termhub__btn--primary {
     background: var(--th-accent);
-    color: #fff;
+    color: var(--text-bright);
     border: none;
 }
 
 .termhub__btn--primary:hover {
-    background: #2563eb;
+    background: var(--accent-primary-strong);
     transform: translateY(-1px);
-    box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--accent-primary) 30%, transparent);
 }
 
 /* =============================================
@@ -274,27 +254,6 @@
     opacity: 1;
     color: var(--th-text-primary);
     background: var(--th-bg-surface);
-}
-
-/* =============================================
-   Scrollbar
-   ============================================= */
-
-.termhub ::-webkit-scrollbar {
-    width: 6px;
-}
-
-.termhub ::-webkit-scrollbar-track {
-    background: transparent;
-}
-
-.termhub ::-webkit-scrollbar-thumb {
-    background: var(--th-border);
-    border-radius: 3px;
-}
-
-.termhub ::-webkit-scrollbar-thumb:hover {
-    background: var(--th-text-muted);
 }
 
 /* =============================================

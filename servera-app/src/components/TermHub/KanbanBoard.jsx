@@ -1,6 +1,7 @@
 import React from 'react';
 import { Server, Wifi, WifiOff, Loader2, AlertTriangle, Clock, Tag, Plug, Unplug } from 'lucide-react';
 import './KanbanBoard.css';
+import { clickable } from "../../utils/a11y";
 
 export default function ServerGrid({ profiles, connectionStates, onConnect, onDisconnect }) {
     const getStatus = (id) => connectionStates[id] || 'idle';
@@ -45,9 +46,7 @@ function ServerCard({ profile, status, onConnect, onDisconnect }) {
     return (
         <div
             className={`sg-card sg-card--${cfg.className}`}
-            onClick={isClickable ? onConnect : undefined}
-            role={isClickable ? 'button' : undefined}
-            tabIndex={isClickable ? 0 : undefined}
+            {...(isClickable ? clickable(onConnect) : {})}
         >
             {/* Status Indicator Dot */}
             <div className={`sg-card__indicator sg-card__indicator--${status}`} />

@@ -18,7 +18,7 @@ cd servera-app
 npm install                  # Install frontend dependencies
 npm run dev                  # Start Vite dev server (port 3000)
 npm run build                # Build frontend to dist/
-npm run lint                 # ESLint check
+npm run lint                 # ESLint, then the hardcoded-colour check
 npm run tauri dev            # Run full Tauri app (starts Vite + Rust backend)
 npm run tauri build          # Build distributable (NSIS/DEB/AppImage)
 ```
@@ -114,7 +114,12 @@ connection, so nothing queues behind a lock. Things that follow from that and ar
 - **Frontend**: React 19 with hooks (no class components, no state management library). JSX files (not TSX).
 - **Terminal typing**: `utils/terminalSpeed.js` draws typed characters before the server echoes
   them, on slow links only. It must never guess at a prompt that does not echo (passwords).
-- **Styling**: Single global CSS file (`index.css`) with CSS custom properties for theming. Dark theme with `--bg-*`, `--text-*`, `--accent-*` variables.
+- **Styling**: A CSS file beside each component, all colours from the tokens in `index.css`
+  (`--bg-*`, `--text-*`, `--border*`, `--accent-*`). A hex colour elsewhere fails `npm run lint`
+  (exceptions are listed in `scripts/check-colors.mjs`). Scrollbars are styled once in `index.css`;
+  do not set `scrollbar-width`, which overrides that style.
+- **Accessibility**: a clickable row or card that holds buttons uses `clickable()` from
+  `utils/a11y.js`; anything else clickable is a `<button>`.
 - **Rust async**: Uses `tokio` runtime. SSH is async russh; `AppState` keeps its maps behind `std::sync::Mutex` (never held across an `.await`). `os_support` probes are synchronous, so commands reach them through `blocking_exec` inside `block_in_place`.
 - **Linting**: ESLint for `servera-app`, Biome for `servera-web` — different tools, don't mix them.
 - **Bundle targets**: Windows (NSIS), Linux (DEB + AppImage). macOS builds configured but no DMG target in current config.

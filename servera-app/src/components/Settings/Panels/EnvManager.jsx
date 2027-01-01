@@ -120,15 +120,15 @@ export default function EnvManager() {
             )}
 
             {isCreating && (
-                <div className="sh-card" style={{ borderLeft: '3px solid #3b82f6' }}>
+                <div className="sh-card" style={{ borderLeft: '3px solid var(--accent-primary)' }}>
                     <h3>Add Global Env Variable</h3>
-                    <p style={{ fontSize: '12px', color: '#9ca3af', marginBottom: '16px', marginTop: '-8px' }}>
+                    <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '16px', marginTop: '-8px' }}>
                         This will append an `export KEY="VALUE"` statement to the remote user's <span className="sh-mono">~/.bashrc</span>.
                     </p>
 
                     <div style={{ display: 'flex', gap: '16px' }}>
                         <div className="sh-input-group" style={{ flex: 1 }}>
-                            <label style={{ fontSize: '11px', color: '#9ca3af', marginBottom: '-4px' }}>KEY (e.g. NODE_ENV)</label>
+                            <label style={{ fontSize: '11px', color: 'var(--text-secondary)', marginBottom: '-4px' }}>KEY (e.g. NODE_ENV)</label>
                             <input
                                 className="sh-input"
                                 style={{ fontFamily: 'monospace' }}
@@ -138,7 +138,7 @@ export default function EnvManager() {
                             />
                         </div>
                         <div className="sh-input-group" style={{ flex: 2 }}>
-                            <label style={{ fontSize: '11px', color: '#9ca3af', marginBottom: '-4px' }}>VALUE</label>
+                            <label style={{ fontSize: '11px', color: 'var(--text-secondary)', marginBottom: '-4px' }}>VALUE</label>
                             <input
                                 className="sh-input"
                                 style={{ fontFamily: 'monospace' }}
@@ -182,11 +182,11 @@ export default function EnvManager() {
                         {filteredVars.map((ev) => (
                             <div key={ev.id} className="sh-list-item" style={{ padding: '8px 16px' }}>
                                 <div className="sh-list-content" style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-                                    <div className="sh-list-title" style={{ width: '25%', flexShrink: 0, marginBottom: 0, color: '#f3f4f6' }}>
+                                    <div className="sh-list-title" style={{ width: '25%', flexShrink: 0, marginBottom: 0, color: 'var(--text-main)' }}>
                                         {ev.key}
                                     </div>
                                     <div className="sh-list-desc" style={{ flex: 1, overflow: 'hidden' }}>
-                                        <span className="sh-mono" style={{ color: '#9ca3af', wordBreak: 'break-all', whiteSpace: 'normal', display: '-webkit-box', WebkitLineClamp: '2', WebkitBoxOrient: 'vertical' }}>
+                                        <span className="sh-mono" style={{ color: 'var(--text-secondary)', wordBreak: 'break-all', whiteSpace: 'normal', display: '-webkit-box', WebkitLineClamp: '2', WebkitBoxOrient: 'vertical' }}>
                                             {ev.value}
                                         </span>
                                     </div>

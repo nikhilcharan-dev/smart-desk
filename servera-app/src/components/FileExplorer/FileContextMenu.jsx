@@ -31,48 +31,48 @@ export default function FileContextMenu({ x, y, file, isRemote, onRename, onDele
         <div className="context-menu" ref={menuRef} style={style}>
             {!file && (
                 <>
-                    <div className="context-menu-item" onClick={() => onCreate('folder')}>
+                    <button type="button" className="context-menu-item" onClick={() => onCreate('folder')}>
                         <FolderPlus size={14} /> New Folder
-                    </div>
-                    <div className="context-menu-item" onClick={() => onCreate('file')}>
+                    </button>
+                    <button type="button" className="context-menu-item" onClick={() => onCreate('file')}>
                         <FilePlus size={14} /> New File
-                    </div>
+                    </button>
                 </>
             )}
 
             {file && (
                 <>
-                    <div className="context-menu-item" onClick={() => onRename(file)}>
+                    <button type="button" className="context-menu-item" onClick={() => onRename(file)}>
                         <Edit2 size={14} /> Rename
-                    </div>
+                    </button>
 
                     {isRemote && (
-                        <div className="context-menu-item" onClick={() => onDownload(file)}>
+                        <button type="button" className="context-menu-item" onClick={() => onDownload(file)}>
                             <Download size={14} /> Download to Local
-                        </div>
+                        </button>
                     )}
 
-                    <div className="context-menu-item" onClick={() => onZip(file)}>
+                    <button type="button" className="context-menu-item" onClick={() => onZip(file)}>
                         <Archive size={14} /> Compress (Zip)
-                    </div>
+                    </button>
 
                     {isZip && (
-                        <div className="context-menu-item" onClick={() => onUnzip(file)}>
+                        <button type="button" className="context-menu-item" onClick={() => onUnzip(file)}>
                             <BoxSelect size={14} /> Extract Here
-                        </div>
+                        </button>
                     )}
 
                     {isRemote && (
-                        <div className="context-menu-item" onClick={() => onPermissions(file)}>
+                        <button type="button" className="context-menu-item" onClick={() => onPermissions(file)}>
                             <Shield size={14} /> Permissions
-                        </div>
+                        </button>
                     )}
 
-                    <div className="context-menu-divisor" style={{ height: 1, background: '#374151', margin: '4px 0' }}></div>
+                    <div className="context-menu-divisor"></div>
 
-                    <div className="context-menu-item danger" onClick={() => onDelete(file)}>
+                    <button type="button" className="context-menu-item danger" onClick={() => onDelete(file)}>
                         <Trash2 size={14} /> Delete
-                    </div>
+                    </button>
                 </>
             )}
         </div>

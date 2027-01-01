@@ -106,7 +106,7 @@ export default function AISettings() {
     return (
         <div className="ai-settings-container">
             <div className="ai-settings-header">
-                <Sparkles size={24} color="#79c0ff" />
+                <Sparkles size={24} color="var(--accent-primary)" />
                 <div>
                     <h2>AI Configuration</h2>
                     <p className="ai-settings-subtitle">Configure your AI provider, model, and system prompt</p>

@@ -2,7 +2,7 @@
     height: 100%;
     display: flex;
     flex-direction: column;
-    background: #0b0e14;
+    background: var(--bg-main);
     font-family: var(--font-ui);
     overflow: hidden;
 }
@@ -20,20 +20,20 @@
 }
 
 .lv-icon {
-    color: #4f9cff;
+    color: var(--accent-primary);
 }
 
 .lv-title {
     font-size: 22px;
     font-weight: 700;
-    color: #fff;
+    color: var(--text-bright);
     margin: 0;
 }
 
 .lv-count {
     font-size: 12px;
-    color: #6b7280;
-    background: #1f2937;
+    color: var(--text-muted);
+    background: var(--bg-elevated);
     padding: 2px 10px;
     border-radius: 12px;
     margin-left: auto;
@@ -47,9 +47,9 @@
 }
 
 .lv-preset-btn {
-    background: #11141b;
-    border: 1px solid #1f2532;
-    color: #9ca3af;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
     font-size: 11px;
     font-weight: 500;
     padding: 4px 12px;
@@ -59,14 +59,14 @@
 }
 
 .lv-preset-btn:hover {
-    background: #1c2230;
-    color: #e5e7eb;
+    background: var(--bg-elevated);
+    color: var(--text-main);
 }
 
 .lv-preset-btn.active {
-    background: rgba(79, 156, 255, 0.1);
-    border-color: rgba(79, 156, 255, 0.3);
-    color: #4f9cff;
+    background: var(--accent-primary-soft);
+    border-color: color-mix(in srgb, var(--accent-primary) 30%, transparent);
+    color: var(--accent-primary);
 }
 
 /* Custom (user-added) tabs */
@@ -97,7 +97,7 @@
     background: transparent;
     border: none;
     border-left: 1px solid transparent;
-    color: #4b5563;
+    color: var(--text-muted);
     display: flex;
     align-items: center;
     padding: 4px 6px;
@@ -107,13 +107,13 @@
 }
 
 .lv-custom-tab:hover .lv-custom-tab-remove {
-    border-left-color: #1f2532;
-    color: #6b7280;
+    border-left-color: var(--border);
+    color: var(--text-muted);
 }
 
 .lv-custom-tab-remove:hover {
-    color: #ef4444 !important;
-    background: rgba(239, 68, 68, 0.1);
+    color: var(--accent-danger) !important;
+    background: var(--accent-danger-soft);
 }
 
 .lv-toolbar {
@@ -126,8 +126,8 @@
 .lv-custom-path {
     display: flex;
     align-items: center;
-    background: #11141b;
-    border: 1px solid #1f2532;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
     border-radius: 8px;
     overflow: hidden;
     height: 34px;
@@ -136,23 +136,23 @@
 .lv-custom-path input {
     background: transparent;
     border: none;
-    color: #e5e7eb;
+    color: var(--text-main);
     font-size: 12px;
-    font-family: 'JetBrains Mono', monospace;
+    font-family: var(--font-mono);
     padding: 0 10px;
     outline: none;
     width: 180px;
 }
 
 .lv-custom-path input::placeholder {
-    color: #4b5563;
+    color: var(--text-muted);
 }
 
 .lv-browse-btn {
-    background: #1a2235;
+    background: var(--bg-elevated);
     border: none;
-    border-right: 1px solid #1f2532;
-    color: #6b7280;
+    border-right: 1px solid var(--border);
+    color: var(--text-muted);
     padding: 0 10px;
     height: 100%;
     cursor: pointer;
@@ -162,14 +162,14 @@
 }
 
 .lv-browse-btn:hover {
-    background: #1f2a3f;
-    color: #4f9cff;
+    background: var(--bg-elevated);
+    color: var(--accent-primary);
 }
 
 .lv-custom-path button {
-    background: #1f2937;
+    background: var(--bg-elevated);
     border: none;
-    color: #9ca3af;
+    color: var(--text-secondary);
     padding: 0 12px;
     height: 100%;
     cursor: pointer;
@@ -179,8 +179,8 @@
 }
 
 .lv-custom-path button:hover {
-    background: #374151;
-    color: #fff;
+    background: var(--border-strong);
+    color: var(--text-bright);
 }
 
 .lv-custom-path button:disabled {
@@ -194,31 +194,31 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    background: #11141b;
-    border: 1px solid #1f2532;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
     border-radius: 8px;
     padding: 0 10px;
     height: 34px;
-    color: #6b7280;
+    color: var(--text-muted);
 }
 
 .lv-filter input {
     flex: 1;
     background: transparent;
     border: none;
-    color: #e5e7eb;
+    color: var(--text-main);
     font-size: 12px;
     outline: none;
 }
 
 .lv-filter input::placeholder {
-    color: #4b5563;
+    color: var(--text-muted);
 }
 
 .lv-clear {
     background: transparent;
     border: none;
-    color: #6b7280;
+    color: var(--text-muted);
     cursor: pointer;
     display: flex;
     padding: 4px;
@@ -226,13 +226,13 @@
 }
 
 .lv-clear:hover {
-    color: #ef4444;
+    color: var(--accent-danger);
 }
 
 .lv-line-select {
-    background: #11141b;
-    border: 1px solid #1f2532;
-    color: #9ca3af;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
     font-size: 11px;
     padding: 0 10px;
     height: 34px;
@@ -242,9 +242,9 @@
 }
 
 .lv-btn {
-    background: #11141b;
-    border: 1px solid #1f2532;
-    color: #9ca3af;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
     width: 34px;
     height: 34px;
     border-radius: 8px;
@@ -256,13 +256,13 @@
 }
 
 .lv-btn:hover {
-    background: #1c2230;
-    color: #e5e7eb;
+    background: var(--bg-elevated);
+    color: var(--text-main);
 }
 
 .lv-btn.active {
-    border-color: #f59e0b;
-    color: #f59e0b;
+    border-color: var(--accent-warning);
+    color: var(--accent-warning);
 }
 
 .lv-btn:disabled {
@@ -275,8 +275,8 @@
     flex: 1;
     overflow-y: auto;
     padding: 0 16px;
-    background: #0a0d12;
-    font-family: 'JetBrains Mono', monospace;
+    background: var(--bg-sunken);
+    font-family: var(--font-mono);
     font-size: 11.5px;
     line-height: 1.8;
 }
@@ -285,40 +285,40 @@
     display: flex;
     gap: 12px;
     padding: 0 16px;
-    border-bottom: 1px solid #0d1017;
+    border-bottom: 1px solid var(--border);
     transition: background 0.1s;
 }
 
 .lv-line:hover {
-    background: #141824;
+    background: var(--bg-surface);
 }
 
 .lv-line.error {
-    background: rgba(239, 68, 68, 0.06);
+    background: color-mix(in srgb, var(--accent-danger) 6%, transparent);
 }
 
 .lv-line.error .lv-line-text {
-    color: #f87171;
+    color: var(--accent-danger);
 }
 
 .lv-line.warning {
-    background: rgba(245, 158, 11, 0.04);
+    background: color-mix(in srgb, var(--accent-warning) 4%, transparent);
 }
 
 .lv-line.warning .lv-line-text {
-    color: #fbbf24;
+    color: var(--accent-warning);
 }
 
 .lv-line.info .lv-line-text {
-    color: #60a5fa;
+    color: var(--accent-primary);
 }
 
 .lv-line.debug .lv-line-text {
-    color: #6b7280;
+    color: var(--text-muted);
 }
 
 .lv-line-num {
-    color: #374151;
+    color: var(--text-muted);
     min-width: 40px;
     text-align: right;
     user-select: none;
@@ -326,7 +326,7 @@
 }
 
 .lv-line-text {
-    color: #d1d5db;
+    color: var(--text-main);
     white-space: pre-wrap;
     word-break: break-all;
     flex: 1;
@@ -335,7 +335,7 @@
 .lv-empty {
     text-align: center;
     padding: 48px;
-    color: #4b5563;
+    color: var(--text-muted);
     font-size: 14px;
     font-family: var(--font-ui);
 }
@@ -343,19 +343,19 @@
 /* Status Bar */
 .lv-status {
     padding: 8px 32px;
-    background: #0d1017;
-    border-top: 1px solid #1a1f2e;
+    background: var(--bg-main);
+    border-top: 1px solid var(--border);
     display: flex;
     align-items: center;
     gap: 8px;
     font-size: 11px;
-    color: #6b7280;
+    color: var(--text-muted);
     flex-shrink: 0;
 }
 
 .lv-path-display {
-    font-family: 'JetBrains Mono', monospace;
-    color: #9ca3af;
+    font-family: var(--font-mono);
+    color: var(--text-secondary);
     margin-right: auto;
 }
 
@@ -366,12 +366,12 @@
 }
 
 .lv-status-dot.live {
-    background: #10b981;
-    box-shadow: 0 0 6px rgba(16, 185, 129, 0.5);
+    background: var(--accent-success);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--accent-success) 50%, transparent);
 }
 
 .lv-status-dot.paused {
-    background: #f59e0b;
+    background: var(--accent-warning);
 }
 
 .spin {
@@ -386,8 +386,8 @@
 
 /* AI Analysis Panel */
 .lv-ai-panel {
-    background: #11141b;
-    border-bottom: 1px solid #1f2532;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border);
     padding: 16px 32px;
     flex-shrink: 0;
     max-height: 250px;
@@ -406,7 +406,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    color: #a78bfa;
+    color: var(--accent-violet);
     font-size: 14px;
     font-weight: 600;
 }
@@ -414,20 +414,20 @@
 .lv-ai-close {
     background: none;
     border: none;
-    color: #6b7280;
+    color: var(--text-muted);
     cursor: pointer;
     padding: 4px;
     display: flex;
 }
 
 .lv-ai-close:hover {
-    color: #ef4444;
+    color: var(--accent-danger);
 }
 
 .lv-ai-body {
     font-size: 13px;
     line-height: 1.6;
-    color: #d1d5db;
+    color: var(--text-main);
     white-space: pre-wrap;
 }
 
@@ -435,49 +435,49 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    color: #9ca3af;
+    color: var(--text-secondary);
     font-style: italic;
 }
 
 .lv-ai-error {
-    color: #ef4444;
-    background: rgba(239, 68, 68, 0.1);
+    color: var(--accent-danger);
+    background: var(--accent-danger-soft);
     padding: 12px;
     border-radius: 6px;
 }
 
 /* Stream button & badge */
 .lv-stream-btn {
-    border-color: rgba(16, 185, 129, 0.3);
-    color: #6b7280;
+    border-color: color-mix(in srgb, var(--accent-success) 30%, transparent);
+    color: var(--text-muted);
 }
 
 .lv-stream-btn:hover {
-    background: rgba(16, 185, 129, 0.1);
-    color: #10b981;
-    border-color: rgba(16, 185, 129, 0.5);
+    background: var(--accent-success-soft);
+    color: var(--accent-success);
+    border-color: color-mix(in srgb, var(--accent-success) 50%, transparent);
 }
 
 .lv-stream-btn.streaming {
-    border-color: #ef4444;
-    color: #ef4444;
+    border-color: var(--accent-danger);
+    color: var(--accent-danger);
     animation: pulse-glow 2s infinite;
 }
 
 .lv-stream-badge {
-    font-size: 9px;
+    font-size: var(--text-xs);
     font-weight: 700;
     letter-spacing: 0.06em;
-    color: #10b981;
-    background: rgba(16, 185, 129, 0.12);
+    color: var(--accent-success);
+    background: var(--accent-success-soft);
     padding: 2px 8px;
     border-radius: 4px;
     animation: pulse-glow 2s infinite;
 }
 
 .lv-status-dot.streaming {
-    background: #10b981;
-    box-shadow: 0 0 8px rgba(16, 185, 129, 0.7);
+    background: var(--accent-success);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--accent-success) 70%, transparent);
     animation: pulse-dot 1.5s infinite;
 }
 
@@ -492,14 +492,14 @@
 }
 
 .ai-btn {
-    border-color: rgba(167, 139, 250, 0.3);
-    color: #a78bfa;
+    border-color: color-mix(in srgb, var(--accent-violet) 30%, transparent);
+    color: var(--accent-violet);
 }
 
 .ai-btn:hover {
-    background: rgba(167, 139, 250, 0.1);
-    color: #c4b5fd;
-    border-color: rgba(167, 139, 250, 0.5);
+    background: var(--accent-violet-soft);
+    color: var(--accent-violet);
+    border-color: color-mix(in srgb, var(--accent-violet) 50%, transparent);
 }
 
 @media (max-width: 768px) {
@@ -530,8 +530,8 @@
 }
 
 .rfp-modal {
-    background: #0f1219;
-    border: 1px solid #1f2a3f;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
     border-radius: 12px;
     width: 520px;
     max-width: 92vw;
@@ -547,25 +547,25 @@
     align-items: center;
     gap: 10px;
     padding: 14px 18px;
-    border-bottom: 1px solid #1a2235;
+    border-bottom: 1px solid var(--border);
     flex-shrink: 0;
 }
 
 .rfp-icon {
-    color: #4f9cff;
+    color: var(--accent-primary);
 }
 
 .rfp-title {
     font-size: 14px;
     font-weight: 600;
-    color: #e5e7eb;
+    color: var(--text-main);
     flex: 1;
 }
 
 .rfp-close {
     background: none;
     border: none;
-    color: #6b7280;
+    color: var(--text-muted);
     cursor: pointer;
     display: flex;
     padding: 4px;
@@ -574,7 +574,7 @@
 }
 
 .rfp-close:hover {
-    color: #ef4444;
+    color: var(--accent-danger);
 }
 
 .rfp-nav {
@@ -582,15 +582,15 @@
     align-items: center;
     gap: 6px;
     padding: 8px 12px;
-    border-bottom: 1px solid #141824;
-    background: #0b0e14;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-main);
     flex-shrink: 0;
 }
 
 .rfp-up-btn {
-    background: #11141b;
-    border: 1px solid #1f2532;
-    color: #9ca3af;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
     width: 28px;
     height: 28px;
     border-radius: 6px;
@@ -603,8 +603,8 @@
 }
 
 .rfp-up-btn:hover:not(:disabled) {
-    background: #1c2230;
-    color: #fff;
+    background: var(--bg-elevated);
+    color: var(--text-bright);
 }
 
 .rfp-up-btn:disabled {
@@ -627,14 +627,14 @@
 }
 
 .rfp-crumb-sep {
-    color: #374151;
+    color: var(--text-muted);
     flex-shrink: 0;
 }
 
 .rfp-crumb-btn {
     background: none;
     border: none;
-    color: #6b7280;
+    color: var(--text-muted);
     font-size: 11px;
     cursor: pointer;
     padding: 2px 3px;
@@ -647,21 +647,21 @@
 }
 
 .rfp-crumb-btn:hover {
-    color: #e5e7eb;
+    color: var(--text-main);
 }
 
 .rfp-crumb-btn.active {
-    color: #4f9cff;
+    color: var(--accent-primary);
 }
 
 .rfp-path-input {
     flex: 1;
-    background: #11141b;
-    border: 1px solid #1f2532;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
     border-radius: 6px;
-    color: #e5e7eb;
+    color: var(--text-main);
     font-size: 11px;
-    font-family: 'JetBrains Mono', monospace;
+    font-family: var(--font-mono);
     padding: 4px 8px;
     outline: none;
     height: 28px;
@@ -669,7 +669,7 @@
 }
 
 .rfp-path-input:focus {
-    border-color: rgba(79, 156, 255, 0.4);
+    border-color: color-mix(in srgb, var(--accent-primary) 40%, transparent);
 }
 
 .rfp-list {
@@ -679,28 +679,16 @@
     min-height: 0;
 }
 
-.rfp-list::-webkit-scrollbar {
-    width: 5px;
-}
-
-.rfp-list::-webkit-scrollbar-track {
-    background: transparent;
-}
-
-.rfp-list::-webkit-scrollbar-thumb {
-    background: #1f2a3f;
-    border-radius: 3px;
-}
 
 .rfp-status {
     text-align: center;
     padding: 32px 16px;
-    color: #4b5563;
+    color: var(--text-muted);
     font-size: 12px;
 }
 
 .rfp-error {
-    color: #f87171;
+    color: var(--accent-danger);
 }
 
 .rfp-entry {
@@ -712,27 +700,27 @@
     cursor: pointer;
     transition: background 0.1s;
     font-size: 12px;
-    font-family: 'JetBrains Mono', monospace;
-    color: #d1d5db;
+    font-family: var(--font-mono);
+    color: var(--text-main);
     user-select: none;
 }
 
 .rfp-entry:hover {
-    background: #141824;
+    background: var(--bg-surface);
 }
 
 .rfp-entry.selected {
-    background: rgba(79, 156, 255, 0.1);
-    color: #e5e7eb;
+    background: var(--accent-primary-soft);
+    color: var(--text-main);
 }
 
 .rfp-entry-icon.dir {
-    color: #f59e0b;
+    color: var(--accent-warning);
     flex-shrink: 0;
 }
 
 .rfp-entry-icon.file {
-    color: #6b7280;
+    color: var(--text-muted);
     flex-shrink: 0;
 }
 
@@ -747,11 +735,11 @@
     align-items: center;
     gap: 6px;
     padding: 6px 14px;
-    background: rgba(79, 156, 255, 0.06);
-    border-top: 1px solid rgba(79, 156, 255, 0.15);
+    background: color-mix(in srgb, var(--accent-primary) 6%, transparent);
+    border-top: 1px solid var(--accent-primary-soft);
     font-size: 11px;
-    color: #60a5fa;
-    font-family: 'JetBrains Mono', monospace;
+    color: var(--accent-primary);
+    font-family: var(--font-mono);
     flex-shrink: 0;
 }
 
@@ -766,7 +754,7 @@
     justify-content: flex-end;
     gap: 8px;
     padding: 12px 16px;
-    border-top: 1px solid #1a2235;
+    border-top: 1px solid var(--border);
     flex-shrink: 0;
 }
 
@@ -781,26 +769,26 @@
 }
 
 .rfp-btn.secondary {
-    background: #11141b;
-    border-color: #1f2532;
-    color: #9ca3af;
+    background: var(--bg-surface);
+    border-color: var(--border);
+    color: var(--text-secondary);
 }
 
 .rfp-btn.secondary:hover {
-    background: #1c2230;
-    color: #e5e7eb;
+    background: var(--bg-elevated);
+    color: var(--text-main);
 }
 
 .rfp-btn.primary {
-    background: rgba(79, 156, 255, 0.15);
-    border-color: rgba(79, 156, 255, 0.35);
-    color: #4f9cff;
+    background: var(--accent-primary-soft);
+    border-color: color-mix(in srgb, var(--accent-primary) 35%, transparent);
+    color: var(--accent-primary);
 }
 
 .rfp-btn.primary:hover:not(:disabled) {
-    background: rgba(79, 156, 255, 0.25);
-    border-color: rgba(79, 156, 255, 0.6);
-    color: #93c5fd;
+    background: color-mix(in srgb, var(--accent-primary) 25%, transparent);
+    border-color: color-mix(in srgb, var(--accent-primary) 60%, transparent);
+    color: var(--accent-primary);
 }
 
 .rfp-btn.primary:disabled {

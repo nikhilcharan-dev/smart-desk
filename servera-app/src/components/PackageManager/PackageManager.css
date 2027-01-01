@@ -2,9 +2,9 @@
     padding: 32px 40px;
     height: 100%;
     overflow-y: auto;
-    background: #0b0e14;
+    background: var(--bg-main);
     font-family: var(--font-ui);
-    color: #e5e7eb;
+    color: var(--text-main);
 }
 
 .pm-header {
@@ -18,22 +18,22 @@
     margin: 0 0 4px 0;
     font-size: 24px;
     font-weight: 700;
-    color: #fff;
+    color: var(--text-bright);
 }
 
 .pm-subtitle {
     margin: 0;
     font-size: 13px;
-    color: #9ca3af;
+    color: var(--text-secondary);
 }
 
 .pm-action-btn {
     display: flex;
     align-items: center;
     gap: 6px;
-    background: #1f2532;
+    background: var(--border);
     border: 1px solid transparent;
-    color: #d1d5db;
+    color: var(--text-main);
     padding: 8px 14px;
     border-radius: 6px;
     font-size: 13px;
@@ -43,7 +43,7 @@
 }
 
 .pm-action-btn:hover {
-    background: #2b3344;
+    background: var(--border-strong);
 }
 
 .animate-spin {
@@ -58,19 +58,19 @@
     padding: 32px;
     border-radius: 12px;
     margin-bottom: 32px;
-    background: #11141d;
-    border: 1px solid #1f2532;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
     transition: all 0.3s;
 }
 
 .pm-hero-card[data-has-updates="true"] {
-    border-color: rgba(59, 130, 246, 0.3);
-    background: rgba(59, 130, 246, 0.05);
+    border-color: color-mix(in srgb, var(--accent-primary) 30%, transparent);
+    background: color-mix(in srgb, var(--accent-primary) 5%, transparent);
 }
 
 .pm-hero-card[data-has-updates="false"] {
-    border-color: rgba(16, 185, 129, 0.3);
-    background: rgba(16, 185, 129, 0.05);
+    border-color: color-mix(in srgb, var(--accent-success) 30%, transparent);
+    background: color-mix(in srgb, var(--accent-success) 5%, transparent);
 }
 
 .pm-hero-icon {
@@ -80,19 +80,19 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: #1f2532;
-    color: #9ca3af;
+    background: var(--border);
+    color: var(--text-secondary);
     flex-shrink: 0;
 }
 
 .pm-hero-card[data-has-updates="true"] .pm-hero-icon {
-    background: rgba(59, 130, 246, 0.2);
-    color: #3b82f6;
+    background: color-mix(in srgb, var(--accent-primary) 20%, transparent);
+    color: var(--accent-primary);
 }
 
 .pm-hero-card[data-has-updates="false"] .pm-hero-icon {
-    background: rgba(16, 185, 129, 0.2);
-    color: #10b981;
+    background: color-mix(in srgb, var(--accent-success) 20%, transparent);
+    color: var(--accent-success);
 }
 
 .pm-hero-content {
@@ -103,13 +103,13 @@
     margin: 0 0 8px 0;
     font-size: 20px;
     font-weight: 700;
-    color: #f3f4f6;
+    color: var(--text-main);
 }
 
 .pm-hero-content p {
     margin: 0 0 20px 0;
     font-size: 14px;
-    color: #9ca3af;
+    color: var(--text-secondary);
     line-height: 1.5;
 }
 
@@ -117,8 +117,8 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    background: #3b82f6;
-    color: #fff;
+    background: var(--accent-primary);
+    color: var(--text-bright);
     border: none;
     padding: 10px 20px;
     border-radius: 8px;
@@ -129,13 +129,13 @@
 }
 
 .pm-upgrade-btn:hover {
-    background: #2563eb;
+    background: var(--accent-primary-strong);
 }
 
 /* Package List */
 .pm-card {
-    background: #11141d;
-    border: 1px solid #1f2532;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
     border-radius: 12px;
     padding: 24px;
 }
@@ -143,7 +143,7 @@
 .pm-card-header h3 {
     margin: 0 0 20px 0;
     font-size: 16px;
-    color: #f3f4f6;
+    color: var(--text-main);
 }
 
 .pm-list {
@@ -154,8 +154,8 @@
 
 .pm-list-item {
     display: flex;
-    background: #0b0e14;
-    border: 1px solid #1f2532;
+    background: var(--bg-main);
+    border: 1px solid var(--border);
     border-radius: 8px;
     padding: 16px;
     gap: 16px;
@@ -163,7 +163,7 @@
 }
 
 .pm-list-item:hover {
-    border-color: #374151;
+    border-color: var(--border-strong);
 }
 
 .pm-pkg-icon {
@@ -173,8 +173,8 @@
     width: 40px;
     height: 40px;
     border-radius: 8px;
-    background: #1f2532;
-    color: #a0aec0;
+    background: var(--border);
+    color: var(--text-secondary);
     flex-shrink: 0;
 }
 
@@ -186,7 +186,7 @@
 .pm-pkg-name {
     font-weight: 600;
     font-size: 14px;
-    color: #f3f4f6;
+    color: var(--text-main);
     margin-bottom: 6px;
     white-space: nowrap;
     overflow: hidden;
@@ -197,30 +197,30 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    font-family: 'JetBrains Mono', monospace;
+    font-family: var(--font-mono);
     font-size: 12px;
     margin-bottom: 6px;
 }
 
 .pm-v-old {
-    color: #9ca3af;
+    color: var(--text-secondary);
     text-decoration: line-through;
 }
 
 .pm-v-new {
-    color: #10b981;
+    color: var(--accent-success);
     font-weight: 600;
 }
 
 .pm-pkg-source {
     font-size: 11px;
-    color: #6b7280;
+    color: var(--text-muted);
 }
 
 /* Terminal Overlay for Updates */
 .pm-terminal-overlay {
-    background: #0b0e14;
-    border: 1px solid #1f2532;
+    background: var(--bg-main);
+    border: 1px solid var(--border);
     border-radius: 12px;
     overflow: hidden;
     display: flex;
@@ -230,9 +230,9 @@
 }
 
 .pm-terminal-header {
-    background: #11141d;
+    background: var(--bg-surface);
     padding: 12px 16px;
-    border-bottom: 1px solid #1f2532;
+    border-bottom: 1px solid var(--border);
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -241,7 +241,7 @@
 .pm-close-btn {
     background: transparent;
     border: none;
-    color: #9ca3af;
+    color: var(--text-secondary);
     cursor: pointer;
     padding: 4px;
     display: flex;
@@ -249,15 +249,15 @@
 }
 
 .pm-close-btn:hover {
-    background: #1f2532;
-    color: #fff;
+    background: var(--border);
+    color: var(--text-bright);
 }
 
 .pm-terminal-body {
     padding: 16px;
-    font-family: 'JetBrains Mono', monospace;
+    font-family: var(--font-mono);
     font-size: 13px;
-    color: #a0aec0;
+    color: var(--text-secondary);
     white-space: pre-wrap;
     word-break: break-all;
     height: 350px;
@@ -274,9 +274,9 @@
     border-radius: 8px;
     margin-bottom: 20px;
     font-size: 13px;
-    background: rgba(239, 68, 68, 0.1);
-    border: 1px solid rgba(239, 68, 68, 0.2);
-    color: #ef4444;
+    background: var(--accent-danger-soft);
+    border: 1px solid color-mix(in srgb, var(--accent-danger) 20%, transparent);
+    color: var(--accent-danger);
 }
 
 .pm-alert > svg { flex-shrink: 0; margin-top: 2px; }
@@ -296,6 +296,6 @@
 
 .pm-alert-list { margin: 0; padding-left: 18px; max-height: 220px; overflow: auto; }
 
-.pm-alert summary { cursor: pointer; color: #f59e0b; }
+.pm-alert summary { cursor: pointer; color: var(--accent-warning); }
 
-.pm-alert-warnings { margin-top: 6px; color: #9ca3af; font-size: 12px; }
+.pm-alert-warnings { margin-top: 6px; color: var(--text-secondary); font-size: 12px; }

@@ -4,6 +4,7 @@ import { MAIN_SESSION_ID } from '../../utils/terminal';
 import { formatRemoteError } from '../../utils/errors';
 import { Code2, Plus, Play, Trash2, Edit3, Save, X, Copy, Check, FolderOpen, Tag, Shield } from 'lucide-react';
 import './Snippets.css';
+import { clickable } from "../../utils/a11y";
 
 const DEFAULT_CATEGORIES = ['General', 'Monitoring', 'Deployment', 'Database', 'Network', 'Security'];
 
@@ -196,7 +197,7 @@ export default function Snippets() {
                         <div
                             key={snippet.id}
                             className={`sn-item ${activeSnippet?.id === snippet.id ? 'active' : ''}`}
-                            onClick={() => { setActiveSnippet(snippet); setOutput(null); }}
+                            {...clickable(() => { setActiveSnippet(snippet); setOutput(null); })}
                         >
                             <div className="sn-item-name">{snippet.name}</div>
                             <div className="sn-item-cmd">{snippet.command}</div>

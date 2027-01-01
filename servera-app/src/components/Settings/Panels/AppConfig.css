@@ -16,12 +16,12 @@
 .ai-settings-header h2 {
     font-size: 1.5rem;
     font-weight: 700;
-    color: #e6e8ee;
+    color: var(--text-main);
     margin: 0;
 }
 
 .ai-settings-subtitle {
-    color: #6b7280;
+    color: var(--text-muted);
     font-size: 0.85rem;
     margin: 4px 0 0 0;
 }
@@ -34,7 +34,7 @@
     display: block;
     font-size: 0.8rem;
     font-weight: 600;
-    color: #9ca3af;
+    color: var(--text-secondary);
     text-transform: uppercase;
     letter-spacing: 0.05em;
     margin-bottom: 8px;
@@ -43,12 +43,12 @@
 .ai-settings-input,
 .ai-settings-textarea {
     width: 100%;
-    background: #0d1117;
-    border: 1px solid #30363d;
+    background: var(--bg-main);
+    border: 1px solid var(--border-strong);
     border-radius: 8px;
     padding: 10px 14px;
-    color: #e6e8ee;
-    font-family: 'JetBrains Mono', monospace;
+    color: var(--text-main);
+    font-family: var(--font-mono);
     font-size: 13px;
     outline: none;
     transition: border-color 0.2s;
@@ -56,7 +56,7 @@
 
 .ai-settings-input:focus,
 .ai-settings-textarea:focus {
-    border-color: #58a6ff;
+    border-color: var(--accent-primary);
 }
 
 select.ai-settings-input {
@@ -69,8 +69,8 @@ select.ai-settings-input {
 }
 
 select.ai-settings-input option {
-    background: #0d1117;
-    color: #e6e8ee;
+    background: var(--bg-main);
+    color: var(--text-main);
 }
 
 .ai-settings-textarea {
@@ -81,7 +81,7 @@ select.ai-settings-input option {
 }
 
 .ai-settings-hint {
-    color: #6b7280;
+    color: var(--text-muted);
     font-size: 0.75rem;
     margin: 6px 0 0 0;
     line-height: 1.4;
@@ -97,9 +97,9 @@ select.ai-settings-input option {
 }
 
 .ai-test-btn {
-    background: #21262d;
-    border: 1px solid #30363d;
-    color: #c9d1d9;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    color: var(--text-main);
     padding: 8px 16px;
     border-radius: 8px;
     font-size: 13px;
@@ -113,8 +113,8 @@ select.ai-settings-input option {
 }
 
 .ai-test-btn:hover {
-    background: #30363d;
-    border-color: #58a6ff;
+    background: var(--border-strong);
+    border-color: var(--accent-primary);
 }
 
 .ai-test-btn:disabled {
@@ -134,23 +134,23 @@ select.ai-settings-input option {
 }
 
 .ai-test-result.success {
-    background: rgba(35, 134, 54, 0.15);
-    color: #3fb950;
-    border: 1px solid rgba(35, 134, 54, 0.3);
+    background: color-mix(in srgb, var(--accent-success-strong) 15%, transparent);
+    color: var(--accent-success);
+    border: 1px solid color-mix(in srgb, var(--accent-success-strong) 30%, transparent);
 }
 
 .ai-test-result.error {
-    background: rgba(248, 81, 73, 0.1);
-    color: #f85149;
-    border: 1px solid rgba(248, 81, 73, 0.3);
+    background: var(--accent-danger-soft);
+    color: var(--accent-danger);
+    border: 1px solid color-mix(in srgb, var(--accent-danger) 30%, transparent);
 }
 
 /* Provider Tabs */
 .ai-provider-tabs {
     display: flex;
     gap: 0;
-    background: #0d1117;
-    border: 1px solid #30363d;
+    background: var(--bg-main);
+    border: 1px solid var(--border-strong);
     border-radius: 10px;
     padding: 3px;
     overflow: hidden;
@@ -165,7 +165,7 @@ select.ai-settings-input option {
     padding: 10px 16px;
     background: transparent;
     border: none;
-    color: #6b7280;
+    color: var(--text-muted);
     font-size: 13px;
     font-weight: 500;
     cursor: pointer;
@@ -175,15 +175,15 @@ select.ai-settings-input option {
 }
 
 .ai-provider-tab:hover {
-    color: #c9d1d9;
-    background: #161b22;
+    color: var(--text-main);
+    background: var(--bg-surface);
 }
 
 .ai-provider-tab.active {
-    background: #1f6feb;
+    background: var(--accent-primary-strong);
     color: white;
     font-weight: 600;
-    box-shadow: 0 2px 8px rgba(31, 111, 235, 0.3);
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--accent-primary-strong) 30%, transparent);
 }
 
 .ai-provider-config {
@@ -208,7 +208,7 @@ select.ai-settings-input option {
     transform: translateY(-50%);
     background: transparent;
     border: none;
-    color: #6b7280;
+    color: var(--text-muted);
     cursor: pointer;
     padding: 4px;
     display: flex;
@@ -218,7 +218,7 @@ select.ai-settings-input option {
 }
 
 .ai-eye-btn:hover {
-    color: #c9d1d9;
+    color: var(--text-main);
 }
 
 /* Presets */
@@ -229,9 +229,9 @@ select.ai-settings-input option {
 }
 
 .ai-preset-btn {
-    background: #161b22;
-    border: 1px solid #30363d;
-    color: #c9d1d9;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    color: var(--text-main);
     padding: 6px 14px;
     border-radius: 6px;
     font-size: 12px;
@@ -240,9 +240,9 @@ select.ai-settings-input option {
 }
 
 .ai-preset-btn:hover {
-    background: #21262d;
-    border-color: #58a6ff;
-    color: #58a6ff;
+    background: var(--bg-elevated);
+    border-color: var(--accent-primary);
+    color: var(--accent-primary);
 }
 
 /* Toggle */
@@ -261,7 +261,7 @@ select.ai-settings-input option {
 .toggle-slider {
     width: 44px;
     height: 24px;
-    background: #30363d;
+    background: var(--border-strong);
     border-radius: 12px;
     position: relative;
     transition: background 0.2s;
@@ -273,7 +273,7 @@ select.ai-settings-input option {
     position: absolute;
     width: 18px;
     height: 18px;
-    background: #6b7280;
+    background: var(--text-muted);
     border-radius: 50%;
     top: 3px;
     left: 3px;
@@ -281,7 +281,7 @@ select.ai-settings-input option {
 }
 
 .ai-settings-toggle input:checked + .toggle-slider {
-    background: #238636;
+    background: var(--accent-success-strong);
 }
 
 .ai-settings-toggle input:checked + .toggle-slider::after {
@@ -290,7 +290,7 @@ select.ai-settings-input option {
 }
 
 .toggle-label {
-    color: #e6e8ee;
+    color: var(--text-main);
     font-size: 14px;
     font-weight: 500;
 }
@@ -302,7 +302,7 @@ select.ai-settings-input option {
     justify-content: flex-end;
     margin-top: 32px;
     padding-top: 24px;
-    border-top: 1px solid #21262d;
+    border-top: 1px solid var(--border);
 }
 
 .ai-action-btn {
@@ -319,14 +319,14 @@ select.ai-settings-input option {
 }
 
 .ai-action-btn.primary {
-    background: linear-gradient(135deg, #238636, #2ea043);
+    background: linear-gradient(135deg, var(--accent-success-strong), var(--accent-success-strong));
     color: white;
-    box-shadow: 0 2px 8px rgba(35, 134, 54, 0.3);
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--accent-success-strong) 30%, transparent);
 }
 
 .ai-action-btn.primary:hover {
     transform: translateY(-1px);
-    box-shadow: 0 4px 12px rgba(35, 134, 54, 0.4);
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--accent-success-strong) 40%, transparent);
 }
 
 .ai-action-btn.primary:disabled {
@@ -336,13 +336,13 @@ select.ai-settings-input option {
 }
 
 .ai-action-btn.secondary {
-    background: #21262d;
-    color: #c9d1d9;
-    border: 1px solid #30363d;
+    background: var(--bg-elevated);
+    color: var(--text-main);
+    border: 1px solid var(--border-strong);
 }
 
 .ai-action-btn.secondary:hover {
-    background: #30363d;
+    background: var(--border-strong);
 }
 
 /* Spin animation */
@@ -356,18 +356,6 @@ select.ai-settings-input option {
 }
 
 /* Scrollbar for settings page */
-.ai-settings-container::-webkit-scrollbar {
-    width: 6px;
-}
-
-.ai-settings-container::-webkit-scrollbar-track {
-    background: transparent;
-}
-
-.ai-settings-container::-webkit-scrollbar-thumb {
-    background: #30363d;
-    border-radius: 3px;
-}
 
 /* Mobile */
 @media (max-width: 768px) {

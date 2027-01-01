@@ -1,0 +1,90 @@
+.error-boundary {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    padding: 24px;
+    background: var(--bg-main);
+    color: var(--text-main);
+    font-family: var(--font-ui);
+}
+
+.error-boundary.full-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 99999;
+    background: var(--bg-sunken);
+}
+
+.error-card {
+    /* Centred, and still reachable by scrolling when the panel is too small. */
+    margin: auto;
+    width: 100%;
+    max-width: 600px;
+    padding: 40px;
+    text-align: center;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+}
+
+.error-icon {
+    width: 64px;
+    height: 64px;
+    margin: 0 auto 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: var(--accent-danger-soft);
+    color: var(--accent-danger);
+}
+
+.error-card h2 {
+    font-size: 24px;
+    font-weight: 600;
+    margin-bottom: 16px;
+}
+
+.error-card p {
+    color: var(--text-secondary);
+    line-height: 1.5;
+    margin-bottom: 24px;
+}
+
+.error-detail {
+    max-height: 200px;
+    overflow: auto;
+    margin-bottom: 24px;
+    padding: 16px;
+    text-align: left;
+    font-family: var(--font-mono);
+    font-size: 0.9rem;
+    color: var(--accent-danger);
+    background: var(--bg-main);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+}
+
+.error-detail span {
+    color: var(--text-muted);
+    font-size: 0.8rem;
+}
+
+.error-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 24px;
+    font: 500 1rem var(--font-ui);
+    color: var(--text-bright);
+    background: var(--accent-primary-strong);
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: filter 0.2s;
+}
+
+.error-action:hover {
+    filter: brightness(1.15);
+}

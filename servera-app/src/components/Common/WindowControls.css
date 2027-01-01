@@ -18,7 +18,7 @@
     background: transparent;
     border: none;
     outline: none;
-    color: #94a3b8;
+    color: var(--text-secondary);
     cursor: pointer;
     padding: 0;
     margin: 0;
@@ -28,20 +28,20 @@
 
 .win-btn:hover {
     background-color: rgba(255, 255, 255, 0.09);
-    color: #f8fafc;
+    color: var(--text-main);
 }
 
 .win-btn:active {
     background-color: rgba(255, 255, 255, 0.16);
-    color: #ffffff;
+    color: var(--text-bright);
 }
 
 .win-btn-close:hover {
-    background-color: #ef4444 !important;
-    color: #ffffff !important;
+    background-color: var(--accent-danger) !important;
+    color: var(--text-bright) !important;
 }
 
 .win-btn-close:active {
-    background-color: #dc2626 !important;
-    color: #ffffff !important;
+    background-color: var(--accent-danger) !important;
+    color: var(--text-bright) !important;
 }

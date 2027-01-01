@@ -140,34 +140,34 @@ export default function CronJobs() {
             )}
 
             {isCreating && (
-                <div className="sh-card new-cron-card" style={{ borderLeft: '3px solid #3b82f6' }}>
+                <div className="sh-card new-cron-card" style={{ borderLeft: '3px solid var(--accent-primary)' }}>
                     <h3>Create New Cron Job</h3>
 
                     <div style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
                         <div className="sh-input-group" style={{ flex: 1 }}>
-                            <label style={{ fontSize: '11px', color: '#9ca3af', marginBottom: '-4px' }}>Minute</label>
+                            <label style={{ fontSize: '11px', color: 'var(--text-secondary)', marginBottom: '-4px' }}>Minute</label>
                             <input className="sh-input" value={newJob.minute} onChange={e => setNewJob({ ...newJob, minute: e.target.value })} placeholder="0-59, *" />
                         </div>
                         <div className="sh-input-group" style={{ flex: 1 }}>
-                            <label style={{ fontSize: '11px', color: '#9ca3af', marginBottom: '-4px' }}>Hour</label>
+                            <label style={{ fontSize: '11px', color: 'var(--text-secondary)', marginBottom: '-4px' }}>Hour</label>
                             <input className="sh-input" value={newJob.hour} onChange={e => setNewJob({ ...newJob, hour: e.target.value })} placeholder="0-23, *" />
                         </div>
                         <div className="sh-input-group" style={{ flex: 1 }}>
-                            <label style={{ fontSize: '11px', color: '#9ca3af', marginBottom: '-4px' }}>Day of Month</label>
+                            <label style={{ fontSize: '11px', color: 'var(--text-secondary)', marginBottom: '-4px' }}>Day of Month</label>
                             <input className="sh-input" value={newJob.dayOfMonth} onChange={e => setNewJob({ ...newJob, dayOfMonth: e.target.value })} placeholder="1-31, *" />
                         </div>
                         <div className="sh-input-group" style={{ flex: 1 }}>
-                            <label style={{ fontSize: '11px', color: '#9ca3af', marginBottom: '-4px' }}>Month</label>
+                            <label style={{ fontSize: '11px', color: 'var(--text-secondary)', marginBottom: '-4px' }}>Month</label>
                             <input className="sh-input" value={newJob.month} onChange={e => setNewJob({ ...newJob, month: e.target.value })} placeholder="1-12, *" />
                         </div>
                         <div className="sh-input-group" style={{ flex: 1 }}>
-                            <label style={{ fontSize: '11px', color: '#9ca3af', marginBottom: '-4px' }}>Day of Week</label>
+                            <label style={{ fontSize: '11px', color: 'var(--text-secondary)', marginBottom: '-4px' }}>Day of Week</label>
                             <input className="sh-input" value={newJob.dayOfWeek} onChange={e => setNewJob({ ...newJob, dayOfWeek: e.target.value })} placeholder="0-6, *" />
                         </div>
                     </div>
 
                     <div className="sh-input-group">
-                        <label style={{ fontSize: '11px', color: '#9ca3af', marginBottom: '-4px' }}>Command to Execute</label>
+                        <label style={{ fontSize: '11px', color: 'var(--text-secondary)', marginBottom: '-4px' }}>Command to Execute</label>
                         <input
                             className="sh-input"
                             style={{ fontFamily: 'monospace' }}
@@ -204,7 +204,7 @@ export default function CronJobs() {
                                     <Clock size={16} />
                                 </div>
                                 <div className="sh-list-content">
-                                    <div className="sh-list-title" style={{ fontFamily: 'monospace', color: '#4af626', fontSize: '13px' }}>
+                                    <div className="sh-list-title" style={{ fontFamily: 'monospace', color: 'var(--accent-success)', fontSize: '13px' }}>
                                         {job.command}
                                     </div>
                                     <div className="sh-list-desc">

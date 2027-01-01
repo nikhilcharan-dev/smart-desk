@@ -1,28 +1,49 @@
 /* =========================
-   ROOT THEME VARIABLES
+   DESIGN TOKENS
+   The only place a UI colour is written as a value. `npm run lint` fails on a
+   hex colour anywhere else (see scripts/check-colors.mjs for the exceptions).
    ========================= */
 
 :root {
-  --bg-main: #0d0f14;
-  --bg-surface: #141824;
-  --bg-elevated: #1b2030;
+  /* Surfaces, darkest first */
+  --bg-sunken: #080a0f;
+  --bg-main: #0b0e14;
+  --bg-surface: #11141d;
+  --bg-elevated: #1c2230;
 
-  --text-main: #e6e8ee;
-  --text-muted: #9aa0b4;
+  --border: #1f2532;
+  --border-strong: #30363d;
 
-  --border: #262b3d;
+  --text-bright: #ffffff;
+  --text-main: #e5e7eb;
+  --text-secondary: #9ca3af;
+  /* The dimmest text there is: still 4.5:1 or better on every surface above. */
+  --text-muted: #8b93a7;
 
-  --accent-success: #20be38;
-  --accent-primary: #4f7cff;
-  --accent-danger: #ff5c5c;
+  --accent-primary: #4f9cff;
+  --accent-primary-strong: #1f6feb;
+  --accent-success: #22c55e;
+  --accent-success-strong: #238636;
+  --accent-danger: #ef4444;
+  --accent-danger-text: #fca5a5;
+  --accent-warning: #f59e0b;
+  --accent-violet: #8b5cf6;
 
-  --accent-warning: #ffc107;
+  /* Tinted fills behind an accent */
+  --accent-primary-soft: color-mix(in srgb, var(--accent-primary) 12%, transparent);
+  --accent-success-soft: color-mix(in srgb, var(--accent-success) 12%, transparent);
+  --accent-danger-soft: color-mix(in srgb, var(--accent-danger) 12%, transparent);
+  --accent-warning-soft: color-mix(in srgb, var(--accent-warning) 12%, transparent);
+  --accent-violet-soft: color-mix(in srgb, var(--accent-violet) 12%, transparent);
+
   --radius: 14px;
 
   /* ── Typography ── */
   --font-ui:      'Space Grotesk', system-ui, -apple-system, sans-serif;
   --font-heading: 'Oxanium', system-ui, sans-serif;
   --font-mono:    'JetBrains Mono', 'Courier New', monospace;
+  /* Nothing is set smaller than this. */
+  --text-xs: 11px;
 }
 
 /* DnD: disable pointer-events on file items during drag */
@@ -47,52 +68,67 @@ body.dnd-active .file-tree-container {
 
 body {
   background: radial-gradient(1200px 600px at 50% -200px,
-      #1a1f32,
+      var(--bg-elevated),
       var(--bg-main));
   font-family: var(--font-ui);
   color: var(--text-main);
 }
 
-/* =========================
-   HEADING FONT — OXANIUM
-   Applied to all view/page titles across every component
-   ========================= */
+/* Titles of every view and panel. A new one only needs `view-title`. */
+h1,
+h2,
+h3,
+.view-title,
 .login-title,
 .loading-text,
 .handle-title,
 .ah-title,
-.dm-header h2,
-.am-header h2,
-.um-header h2,
 .pm-title,
 .lv-title,
 .op-title,
 .ps-title,
 .termhub__title,
 .tp__title,
-.sn-sidebar-title,
-.sh-panel-header h2 {
+.sn-sidebar-title {
   font-family: var(--font-heading);
 }
 
 /* =========================
-   HIDE SCROLLBARS (WINDOWS + MACOS)
+   SCROLLBARS
+   Slim but visible and draggable. Styled through the webkit pseudo-elements
+   only: setting `scrollbar-width` or `scrollbar-color` would override them.
+   A strip that should show none hides it in its own stylesheet.
    ========================= */
-
-/* Chrome, Edge, Safari */
 ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  background-clip: content-box;
+  border: 2px solid transparent;
+  border-radius: 8px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--text-secondary);
+}
+
+/* xterm draws its own scrollbar over the screen. */
+.xterm .xterm-viewport::-webkit-scrollbar {
   width: 0;
-  height: 0;
 }
 
-/* Firefox */
-* {
-  scrollbar-width: none;
-}
-
-/* Internet Explorer / old Edge */
-* {
-  -ms-overflow-style: none;
+/* Keyboard focus is always visible. */
+:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 1px;
 }
 
 /* Prevent body scroll */
@@ -111,17 +147,17 @@ body {
   align-items: center;
   gap: 8px;
   padding: 8px 14px;
-  background: rgba(17, 24, 39, 0.92);
+  background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
   backdrop-filter: blur(12px) saturate(180%);
   -webkit-backdrop-filter: blur(12px) saturate(180%);
-  border: 1px solid rgba(79, 156, 255, 0.3);
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 30%, transparent);
   border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(79, 156, 255, 0.15);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 0 1px var(--accent-primary-soft);
   pointer-events: none;
   z-index: 99999;
   font-size: 12px;
   font-weight: 500;
-  color: #e5e7eb;
+  color: var(--text-main);
   max-width: 250px;
   white-space: nowrap;
   overflow: hidden;

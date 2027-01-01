@@ -1,15 +1,15 @@
 .sh-container {
     display: flex;
     height: 100%;
-    background: #0b0e14;
+    background: var(--bg-main);
     font-family: var(--font-ui);
-    color: #e5e7eb;
+    color: var(--text-main);
 }
 
 .sh-sidebar {
     width: 260px;
-    background: #0d1017;
-    border-right: 1px solid #1f2532;
+    background: var(--bg-main);
+    border-right: 1px solid var(--border);
     display: flex;
     flex-direction: column;
     flex-shrink: 0;
@@ -23,7 +23,7 @@
     margin: 0;
     font-size: 18px;
     font-weight: 700;
-    color: #fff;
+    color: var(--text-bright);
 }
 
 .sh-nav {
@@ -39,7 +39,7 @@
     gap: 10px;
     background: transparent;
     border: none;
-    color: #9ca3af;
+    color: var(--text-secondary);
     padding: 10px 14px;
     border-radius: 8px;
     cursor: pointer;
@@ -50,13 +50,13 @@
 }
 
 .sh-nav-btn:hover {
-    background: #141824;
-    color: #d1d5db;
+    background: var(--bg-surface);
+    color: var(--text-main);
 }
 
 .sh-nav-btn.active {
-    background: rgba(79, 156, 255, 0.1);
-    color: #4f9cff;
+    background: var(--accent-primary-soft);
+    color: var(--accent-primary);
 }
 
 .sh-content {

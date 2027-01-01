@@ -7,7 +7,7 @@
     flex-direction: column;
     height: 100%;
     min-height: 0;
-    background: var(--th-bg-primary, #0a0e17);
+    background: var(--th-bg-primary, var(--bg-main));
 }
 
 /* =============================================
@@ -18,7 +18,7 @@
     display: flex;
     align-items: center;
     height: 36px;
-    background: var(--th-bg-secondary, #111827);
+    background: var(--th-bg-secondary, var(--bg-surface));
     border-bottom: 1px solid var(--th-border, rgba(56, 78, 112, 0.35));
     padding: 0 8px 0 12px;
     gap: 4px;
@@ -50,7 +50,7 @@
     font-size: 12px;
     font-weight: 500;
     font-family: inherit;
-    color: var(--th-text-muted, #5a6780);
+    color: var(--th-text-muted, var(--text-muted));
     background: transparent;
     border: none;
     border-radius: var(--th-radius-sm, 6px);
@@ -61,13 +61,13 @@
 }
 
 .pm__tab:hover {
-    color: var(--th-text-secondary, #8b98b0);
-    background: var(--th-bg-surface, #1a2233);
+    color: var(--th-text-secondary, var(--text-secondary));
+    background: var(--th-bg-surface, var(--bg-elevated));
 }
 
 .pm__tab--active {
-    color: var(--th-text-primary, #e8edf5);
-    background: var(--th-bg-surface, #1a2233);
+    color: var(--th-text-primary, var(--text-main));
+    background: var(--th-bg-surface, var(--bg-elevated));
 }
 
 .pm__tab--active::after {
@@ -78,7 +78,7 @@
     transform: translateX(-50%);
     width: 60%;
     height: 2px;
-    background: var(--th-accent, #3b82f6);
+    background: var(--th-accent, var(--accent-primary));
     border-radius: 2px 2px 0 0;
 }
 
@@ -86,9 +86,9 @@
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: var(--th-success, #10b981);
+    background: var(--th-success, var(--accent-success));
     flex-shrink: 0;
-    box-shadow: 0 0 4px rgba(16, 185, 129, 0.4);
+    box-shadow: 0 0 4px color-mix(in srgb, var(--accent-success) 40%, transparent);
 }
 
 .pm__tab-label {
@@ -106,7 +106,7 @@
     border-radius: 3px;
     opacity: 0;
     transition: all 0.15s;
-    color: var(--th-text-muted, #5a6780);
+    color: var(--th-text-muted, var(--text-muted));
 }
 
 .pm__tab:hover .pm__tab-close {
@@ -114,8 +114,8 @@
 }
 
 .pm__tab-close:hover {
-    background: var(--th-danger, #ef4444);
-    color: #fff;
+    background: var(--th-danger, var(--accent-danger));
+    color: var(--text-bright);
 }
 
 /* =============================================
@@ -132,8 +132,8 @@
 }
 
 .pm__session-count {
-    font-size: 10px;
-    color: var(--th-text-muted, #5a6780);
+    font-size: var(--text-xs);
+    color: var(--th-text-muted, var(--text-muted));
     font-weight: 600;
     letter-spacing: 0.06em;
     white-space: nowrap;
@@ -141,7 +141,7 @@
 
 .pm__view-toggle {
     display: flex;
-    background: var(--th-bg-primary, #0a0e17);
+    background: var(--th-bg-primary, var(--bg-main));
     border: 1px solid var(--th-border, rgba(56, 78, 112, 0.35));
     border-radius: 6px;
     overflow: hidden;
@@ -155,18 +155,18 @@
     background: transparent;
     border: none;
     cursor: pointer;
-    color: var(--th-text-muted, #5a6780);
+    color: var(--th-text-muted, var(--text-muted));
     transition: all 0.15s ease;
 }
 
 .pm__view-btn:hover {
-    color: var(--th-text-secondary, #8b98b0);
-    background: var(--th-bg-surface, #1a2233);
+    color: var(--th-text-secondary, var(--text-secondary));
+    background: var(--th-bg-surface, var(--bg-elevated));
 }
 
 .pm__view-btn--active {
-    color: var(--th-accent, #3b82f6);
-    background: rgba(59, 130, 246, 0.12);
+    color: var(--th-accent, var(--accent-primary));
+    background: var(--accent-primary-soft);
 }
 
 .pm__view-btn + .pm__view-btn {
@@ -184,7 +184,7 @@
     grid-template-columns: repeat(var(--pm-cols, 1), 1fr);
     grid-auto-rows: 1fr;
     gap: 2px;
-    background: var(--th-bg-primary, #0a0e17);
+    background: var(--th-bg-primary, var(--bg-main));
     overflow: hidden;
 }
 
@@ -200,8 +200,8 @@
 }
 
 .pm__grid-cell--active {
-    border-color: var(--th-accent, #3b82f6);
-    box-shadow: inset 0 0 0 1px rgba(59, 130, 246, 0.2);
+    border-color: var(--th-accent, var(--accent-primary));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-primary) 20%, transparent);
 }
 
 /* =============================================
