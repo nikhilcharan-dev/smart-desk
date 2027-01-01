@@ -125,7 +125,7 @@ export const Navbar = () => {
       </Link>
 
       {/* Links */}
-      <div className="nav-links" style={{ display: "flex", gap: "2.25rem", alignItems: "center" }}>
+      <div className="nav-links">
         {[
           { label: "Features",     href: "#features"     },
           { label: "OpsPilot",     href: "#opspilot"     },
@@ -265,7 +265,7 @@ export const Hero = () => {
           <div style={{ display: "flex", alignItems: "center", gap: "1.25rem", flexWrap: "wrap" }}>
             {[
               { icon: <CheckCircle size={14} color="var(--emerald)" />, label: "Free core version" },
-              { icon: <CheckCircle size={14} color="var(--emerald)" />, label: "Windows · macOS · Linux" },
+              { icon: <CheckCircle size={14} color="var(--emerald)" />, label: "Windows · Linux" },
               { icon: <CheckCircle size={14} color="var(--emerald)" />, label: "No account required" },
             ].map(({ icon, label }, i) => (
               <div key={i} style={{ display: "flex", alignItems: "center", gap: "0.4rem", fontSize: "0.8rem", color: "var(--text-2)" }}>
@@ -855,7 +855,7 @@ export const HowItWorks = () => {
       label: "01",
       title: "Install & Launch",
       desc: "Download the installer for your platform, run it, and Servera is up in under 30 seconds. No dependencies, no config files.",
-      detail: "The installer weighs under 90 MB. Available for Windows 10/11, macOS 12+, and Linux (deb & AppImage).",
+      detail: "The installer weighs under 90 MB. Available for Windows 10/11 and Linux (deb & AppImage).",
       color: "var(--violet)",
     },
     {
@@ -1058,7 +1058,7 @@ export const DownloadCTA = () => {
             </div>
 
             <p className="mono" style={{ fontSize: "0.75rem", color: "var(--text-3)" }}>
-              Windows · macOS · Linux · x64 · Free
+              Windows · Linux · x64 · Free
             </p>
           </div>
         </div>
