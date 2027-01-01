@@ -8,7 +8,7 @@ import './CommandPalette.css';
 
 const ACTIONS = [
     // Navigation
-    { id: 'nav-dashboard', name: 'Dashboard', desc: 'System overview & stats', icon: LayoutDashboard, group: 'Navigate', action: 'setView', value: 'dashboard' },
+    { id: 'nav-dashboard', name: 'System Monitor', desc: 'CPU, memory, disk and network dashboard', icon: LayoutDashboard, group: 'Navigate', action: 'setView', value: 'dashboard' },
     { id: 'nav-files', name: 'File Explorer', desc: 'Browse local & remote files', icon: FolderOpen, group: 'Navigate', action: 'setView', value: 'files' },
     { id: 'nav-terminal', name: 'Smart Terminal', desc: 'AI-powered terminal', icon: Terminal, group: 'Navigate', action: 'setView', value: 'terminal' },
     { id: 'nav-termhub', name: 'TermHub', desc: 'Multi-server terminals', icon: Monitor, group: 'Navigate', action: 'setView', value: 'termhub' },

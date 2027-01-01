@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Wifi, WifiOff, Shield, KeyRound, LogOut, Search, Settings } from "lucide-react";
+import { Wifi, WifiOff, Shield, KeyRound, LogOut, Search, Settings, Cpu, MemoryStick, HardDrive, ArrowUp, ArrowDown } from "lucide-react";
 import WindowControls from "../Common/WindowControls";
 import { VAULT_SHORTCUT } from "../../utils/shortcuts";
+import { useServerMetrics } from "../../utils/serverMetrics";
 import "./TopBar.css";
 
 const WG_STATUS_LABELS = {
@@ -25,6 +26,36 @@ function latencyClass(ms) {
     return              { cls: "lat-poor",     label: `${ms}ms` };
 }
 
+const loadClass = (pct) => (pct > 80 ? "high" : pct > 60 ? "warn" : "");
+
+/** The System Monitor numbers, for the other tabs. Clicking it opens System Monitor. */
+function MetricsStrip({ onOpen }) {
+    const m = useServerMetrics();
+    if (!m) return null;
+    const gauges = [
+        ["CPU", Cpu, m.cpu],
+        ["Memory", MemoryStick, m.mem],
+        ["Disk", HardDrive, m.disk],
+    ].filter(([, , pct]) => pct != null);
+
+    return (
+        <button className="topbar-metrics" onClick={onOpen} title="Open System Monitor">
+            {gauges.map(([name, Icon, pct]) => (
+                <span key={name} className={`topbar-metric ${loadClass(pct)}`} title={`${name} ${pct}%`}>
+                    <Icon size={11} aria-label={name} />
+                    {pct}%
+                </span>
+            ))}
+            {m.rx != null && (
+                <span className="topbar-metric topbar-metric-net" title="Network, MB/s up and down">
+                    <ArrowUp size={10} />{m.tx.toFixed(2)}
+                    <ArrowDown size={10} />{m.rx.toFixed(2)}
+                </span>
+            )}
+        </button>
+    );
+}
+
 // macOS/mobile-style Control Center: a WiFi-shaped icon in the top-right
 // that reflects the active gateway's live status, and opens a
 // popover to switch gateways on/off without leaving whatever view is open.
@@ -38,6 +69,8 @@ export default function TopBar({
     onOpenSettings,
     isSettingsActive,
     onDisconnect,
+    showMetrics,
+    onOpenMetrics,
 }) {
     const [profiles, setProfiles] = useState([]);
     const [wgStatus, setWgStatus] = useState(null); // null = no active wireguard gateway
@@ -204,6 +237,7 @@ export default function TopBar({
                         <span className="topbar-latency-val">{latLabel}</span>
                     </span>
                 )}
+                {showMetrics && <MetricsStrip onOpen={onOpenMetrics} />}
             </div>
             {onOpenCmd ? (
                 <button

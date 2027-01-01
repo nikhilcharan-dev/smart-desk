@@ -104,6 +104,46 @@
     50%       { opacity: 0.6; }
 }
 
+/* ── Server metrics, shown off the System Monitor tab ──── */
+.topbar-metrics {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 10px;
+    margin-left: 8px;
+    padding: 3px 8px;
+    background: transparent;
+    border: none;
+    border-radius: 5px;
+    color: #9aa0b4;
+    font-family: var(--font-mono, monospace);
+    font-size: 10px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.topbar-metrics:hover {
+    background: #1f2532;
+    color: #e6e8ee;
+}
+
+.topbar-metric {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+}
+
+.topbar-metric.warn { color: #fbbf24; }
+.topbar-metric.high { color: #f87171; }
+
+/* The left side gets narrow with the window: network goes first. */
+@media (max-width: 1200px) {
+    .topbar-metric-net { display: none; }
+}
+
+@media (max-width: 900px) {
+    .topbar-metrics { display: none; }
+}
 
 .topbar-right {
     position: relative;
