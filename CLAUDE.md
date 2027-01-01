@@ -52,8 +52,13 @@ npm run format               # Biome auto-format
 
 **Frontend (React + Vite):**
 - Entry: `servera-app/src/main.jsx` → `App.jsx`
-- `App.jsx` has two states: unauthenticated (shows `ConnectionHub`/login) and connected (shows sidebar + active view)
+- `App.jsx` has two states: unauthenticated (shows `ConnectionHub`/login) and connected (shows sidebar + active view).
+  It only wires things together: the shell, split panes, reconnect, port forwarding and shortcuts
+  are each a hook in `hooks/`, and the drawer is `components/TerminalDrawer/`
+- Who is connected (host, user, credentials, profile id) is `context/connection.js`; read it with
+  `useConnection()` rather than passing it down as props
 - 18 feature views selected via sidebar navigation, defined in `constants.js` (plus Settings).
+  `components/AppShell/views.jsx` says what each one renders, and `ViewHost.jsx` mounts them.
   All of them stay mounted once opened and are hidden with `display: none`, so any
   `setInterval` in a view keeps running unless it is gated — see `hooks/usePolling.js`
 - Components in `servera-app/src/components/` — each is a self-contained feature panel (Dashboard, FileExplorer, SmartTerminal, ProcessManager, DockerManager, etc.)

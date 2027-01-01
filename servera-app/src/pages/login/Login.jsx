@@ -114,7 +114,9 @@ function readRecent() {
 
 /* ───────── Main Component ───────── */
 
-export default function ConnectionHub({ isEntering, setConnected, setUser: setGlobalUser, setIp: setGlobalIp, setProfileName, setHostFingerprint, user, ip, setIsConnecting, setProfileId, setConnPort, setConnPassword, setConnPrivateKey, setConnProxyJump }) {
+// `ip` and `user` pre-fill the quick-connect form. `onConnected` gets the
+// ConnectionContext value of a session that is now open.
+export default function ConnectionHub({ isEntering, ip, user, setIsConnecting, onConnected }) {
     const [activeTab, setActiveTab] = useState("profiles");
     const [profiles, setProfiles] = useState([]);
     const [isEditing, setIsEditing] = useState(false);
@@ -265,7 +267,7 @@ export default function ConnectionHub({ isEntering, setConnected, setUser: setGl
         setIsLoading(true);
         setIsConnecting(true);
         try {
-            const fingerprint = await invoke("start_ssh_session", {
+            await invoke("start_ssh_session", {
                 sessionId: MAIN_SESSION_ID,
                 ip: formData.ip,
                 user: formData.user,
@@ -274,16 +276,16 @@ export default function ConnectionHub({ isEntering, setConnected, setUser: setGl
                 privateKey: authMode === "key" ? (formData.private_key_path || null) : null,
                 proxyJump: formData.proxy_jump || null
             });
-            if (setHostFingerprint) setHostFingerprint(fingerprint || "");
-            setGlobalUser(formData.user);
-            setGlobalIp(formData.ip);
-            setProfileName("Quick Connect");
-            if (setProfileId) setProfileId(null);
-            if (setConnPort) setConnPort(Number(formData.port) || 22);
-            if (setConnPassword) setConnPassword(authMode === "password" ? formData.password : "");
-            if (setConnPrivateKey) setConnPrivateKey(authMode === "key" ? formData.private_key_path : "");
-            if (setConnProxyJump) setConnProxyJump(formData.proxy_jump || "");
-            setConnected(true);
+            onConnected({
+                ip: formData.ip,
+                user: formData.user,
+                port: Number(formData.port) || 22,
+                password: authMode === "password" ? formData.password : "",
+                privateKey: authMode === "key" ? formData.private_key_path : "",
+                proxyJump: formData.proxy_jump || "",
+                profileId: null,
+                profileName: "Quick Connect",
+            });
         } catch (err) {
             const hint = !navigator.onLine ? " (your machine reports no network connection)" : "";
             setError(String(err) + hint);
@@ -298,22 +300,22 @@ export default function ConnectionHub({ isEntering, setConnected, setUser: setGl
         setIsLoading(true);
         setIsConnecting(true);
         try {
-            const fingerprint = await invoke("connect_to_profile", { profileId: profile.id, sessionId: MAIN_SESSION_ID });
-            if (setHostFingerprint) setHostFingerprint(fingerprint || "");
-            setGlobalUser(profile.user);
-            setGlobalIp(profile.ip);
-            setProfileName(profile.name);
-            if (setProfileId) setProfileId(profile.id);
-            if (setConnPort) setConnPort(profile.port || 22);
-            // The password lives only in the OS keyring on the backend — not
-            // available here for profile connections (unlike Quick Connect).
-            if (setConnPassword) setConnPassword("");
-            if (setConnPrivateKey) setConnPrivateKey(profile.private_key_path || "");
-            if (setConnProxyJump) setConnProxyJump(profile.proxy_jump || "");
+            await invoke("connect_to_profile", { profileId: profile.id, sessionId: MAIN_SESSION_ID });
             const next = { ...readRecent(), [profile.id]: Date.now() };
             localStorage.setItem(RECENT_KEY, JSON.stringify(next));
             setRecent(next);
-            setConnected(true);
+            onConnected({
+                ip: profile.ip,
+                user: profile.user,
+                port: profile.port || 22,
+                // The password lives only in the OS keyring on the backend — not
+                // available here for profile connections (unlike Quick Connect).
+                password: "",
+                privateKey: profile.private_key_path || "",
+                proxyJump: profile.proxy_jump || "",
+                profileId: profile.id,
+                profileName: profile.name,
+            });
         } catch (err) {
             const hint = !navigator.onLine ? " (your machine reports no network connection)" : "";
             setError(String(err) + hint);
