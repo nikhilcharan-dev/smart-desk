@@ -1,5 +1,11 @@
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
+## Environment
+
+The download counters and feedback need Redis. Copy `.env.example` to `.env.local` and fill in
+`REDIS_HOST`, `REDIS_PORT` and `REDIS_PASSWORD`; set the same variables in the deployment. There is
+no fallback: without `REDIS_HOST` the site loads, but counters and feedback stay empty.
+
 ## Getting Started
 
 First, run the development server:

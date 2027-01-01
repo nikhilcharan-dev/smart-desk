@@ -5,31 +5,44 @@ const KEY_LIST = "servera:feedback:list";        // sorted set (score = timestam
 const KEY_STATS = "servera:feedback:stats";       // hash  { total, avg, 1..5 star counts }
 const KEY_RATINGS = "servera:feedback:ratings";   // hash  { 1: count, 2: count, ... 5: count }
 
-// GET — return all feedback + aggregate stats
+const TYPES = ["feedback", "complaint", "discussion"];
+const typeKey = (type) => `${KEY_LIST}:${type}`;  // sorted set, same members as KEY_LIST
+const MAX_LIMIT = 50;
+const MAX_PAGE = 1_000_000;
+
+// A query number within 1..max, or the fallback when it is missing or not a number.
+function clamp(value, fallback, max) {
+  const n = parseInt(value ?? "", 10);
+  return Number.isNaN(n) ? fallback : Math.min(max, Math.max(1, n));
+}
+
+// GET — return one page of feedback + aggregate stats
 export async function GET(request) {
   try {
+    const url = new URL(request.url);
+    const page = clamp(url.searchParams.get("page"), 1, MAX_PAGE);
+    const limit = clamp(url.searchParams.get("limit"), 20, MAX_LIMIT);
+    const type = url.searchParams.get("type");
+    if (type && !TYPES.includes(type)) {
+      return NextResponse.json({ error: "Invalid type" }, { status: 400 });
+    }
+
     const r = getRedis();
     await r.ping();
 
-    const url = new URL(request.url);
-    const page = parseInt(url.searchParams.get("page") || "1", 10);
-    const limit = parseInt(url.searchParams.get("limit") || "20", 10);
-    const type = url.searchParams.get("type"); // feedback | complaint | discussion | null
-
     const start = (page - 1) * limit;
-    const end = start + limit - 1;
+    const key = type ? typeKey(type) : KEY_LIST;
 
-    // get feedback entries (newest first)
-    const raw = await r.zrevrange(KEY_LIST, 0, -1);
-    let entries = raw.map((s) => JSON.parse(s));
-
-    // filter by type if specified
-    if (type) {
-      entries = entries.filter((e) => e.type === type);
-    }
-
-    const total = entries.length;
-    const paged = entries.slice(start, start + limit);
+    // Only this page is read (newest first).
+    const [raw, total] = await Promise.all([
+      r.zrevrange(key, start, start + limit - 1),
+      r.zcard(key),
+    ]);
+    // Emails are for the site owner: they are never listed.
+    const entries = raw.map((s) => {
+      const { email, ...shown } = JSON.parse(s);
+      return shown;
+    });
 
     // get aggregate stats
     const [totalCount, ratingCounts] = await Promise.all([
@@ -48,7 +61,7 @@ export async function GET(request) {
     const avgRating = ratingTotal > 0 ? (sumRating / ratingTotal).toFixed(1) : "0.0";
 
     return NextResponse.json({
-      entries: paged,
+      entries,
       total,
       page,
       limit,
@@ -83,7 +96,7 @@ export async function POST(request) {
     if (!message || !message.trim()) {
       return NextResponse.json({ error: "Message is required" }, { status: 400 });
     }
-    if (!type || !["feedback", "complaint", "discussion"].includes(type)) {
+    if (!type || !TYPES.includes(type)) {
       return NextResponse.json({ error: "Invalid type" }, { status: 400 });
     }
 
@@ -102,7 +115,10 @@ export async function POST(request) {
     };
 
     const pipe = r.pipeline();
-    pipe.zadd(KEY_LIST, Date.now(), JSON.stringify(entry));
+    const score = Date.now();
+    const member = JSON.stringify(entry);
+    pipe.zadd(KEY_LIST, score, member);
+    pipe.zadd(typeKey(type), score, member);
     pipe.hincrby(KEY_STATS, "total", 1);
     if (entry.rating) {
       pipe.hincrby(KEY_RATINGS, String(entry.rating), 1);
